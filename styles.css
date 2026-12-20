@@ -1,77 +1,77 @@
 :root {
-  /* TrietQuizPOLIQ2027 Signature Palette */
-  --indigo: #2E1470;
-  --indigo-mid: #4A2C9B;
-  --lavender: #B9A6DB;
-  --lavender-soft: #DAD0EE;
-  --crimson: #9E1414;
-  --crimson-bright: #C81E22;
+  /* Cambridge KET Forest Green Signature Palette */
+  --indigo: #1B4D3E;
+  --indigo-mid: #143B2F;
+  --lavender: #A9C7B9;
+  --lavender-soft: #DCE8E2;
+  --crimson: #1B4D3E;
+  --crimson-bright: #143B2F;
 
   /* Gold & Gamification */
-  --gold: #F5A623;
-  --gold-dark: #C27800;
+  --gold: #C99B3B;
+  --gold-dark: #9B7422;
   --flame: #FF6B2C;
 
   /* Semantic */
-  --emerald: #00C47D;
-  --emerald-dark: #008A58;
-  --wrong: #E12D48;
-  --wrong-dark: #A6172E;
+  --emerald: #2F855A;
+  --emerald-dark: #1E6B43;
+  --wrong: #B43C3C;
+  --wrong-dark: #8C2A2A;
 
   /* 3D Option Tiles */
-  --opt-a: #2D6CB4;
-  --opt-a-lip: #1A467A;
-  --opt-b: #23919A;
-  --opt-b-lip: #136067;
-  --opt-c: #D98B00;
-  --opt-c-lip: #9C6000;
-  --opt-d: #B8283B;
-  --opt-d-lip: #801524;
+  --opt-a: #1B4D3E;
+  --opt-a-lip: #113329;
+  --opt-b: #237A63;
+  --opt-b-lip: #155242;
+  --opt-c: #C99B3B;
+  --opt-c-lip: #967223;
+  --opt-d: #B43C3C;
+  --opt-d-lip: #842626;
 
   /* Light Surfaces (Default) */
-  --bg: #F7F4FC;
+  --bg: #F7F6F1;
   --surface: #FFFFFF;
-  --surface-variant: #EBE4F6;
-  --on-bg: #1D1040;
-  --on-surface: #1F1342;
-  --on-surface-muted: #554978;
-  --primary: #2E1470;
+  --surface-variant: #E8F0EC;
+  --on-bg: #181C19;
+  --on-surface: #181C19;
+  --on-surface-muted: #5C655F;
+  --primary: #1B4D3E;
   --on-primary: #FFFFFF;
-  --primary-container: #DAD0EE;
-  --on-primary-container: #2E1470;
+  --primary-container: #DCE8E2;
+  --on-primary-container: #1B4D3E;
   --secondary-container: #FCE8E8;
-  --on-secondary-container: #9E1414;
-  --outline: #CBBEE5;
-  --title-red: #9E1414;
-  --quote-bg: #FFF8ED;
-  --quote-text: #2E1470;
+  --on-secondary-container: #B43C3C;
+  --outline: #C8D6CE;
+  --title-red: #1B4D3E;
+  --quote-bg: #FAF7EE;
+  --quote-text: #181C19;
 
-  --shadow-sm: 0 2px 10px rgba(46, 20, 112, 0.06);
-  --shadow-md: 0 8px 24px rgba(46, 20, 112, 0.10);
-  --shadow-lg: 0 14px 36px rgba(46, 20, 112, 0.16);
+  --shadow-sm: 0 2px 10px rgba(27, 77, 62, 0.06);
+  --shadow-md: 0 8px 24px rgba(27, 77, 62, 0.10);
+  --shadow-lg: 0 14px 36px rgba(27, 77, 62, 0.16);
 
-  --font-display: 'Plus Jakarta Sans', 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
+  --font-display: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
   --font-body: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --font-mono: 'Be Vietnam Pro', system-ui, -apple-system, sans-serif;
 }
 
 body[data-theme="dark"] {
-  --bg: #110926;
-  --surface: #1B113B;
-  --surface-variant: #2A1D54;
-  --on-bg: #F6F2FC;
-  --on-surface: #F6F2FC;
-  --on-surface-muted: #C9BBE6;
-  --primary: #B9A6DB;
-  --on-primary: #1E0E4B;
-  --primary-container: #331B73;
-  --on-primary-container: #EDE6FA;
+  --bg: #0D1914;
+  --surface: #13251E;
+  --surface-variant: #1B342B;
+  --on-bg: #F2F7F4;
+  --on-surface: #F2F7F4;
+  --on-surface-muted: #B6CBC0;
+  --primary: #7FD1AE;
+  --on-primary: #0B241B;
+  --primary-container: #1B4D3E;
+  --on-primary-container: #E8F5EE;
   --secondary-container: #472F00;
   --on-secondary-container: #FFDEA8;
-  --outline: #513E82;
-  --title-red: #FF6B6B;
-  --quote-bg: #28194E;
-  --quote-text: #FFF5E1;
+  --outline: #2E5747;
+  --title-red: #8CE0BC;
+  --quote-bg: #182F26;
+  --quote-text: #F2F7F4;
 
   --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.25);
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.35);
@@ -512,14 +512,14 @@ body[data-theme="dark"] .card {
   overflow: hidden;
   border-radius: 24px;
   padding: 22px;
-  border: 1.5px solid rgba(185, 166, 219, 0.85);
-  background: linear-gradient(180deg, #E7DDF6 0%, #FFFFFF 55%, #DFD2F2 100%);
+  border: 1.5px solid var(--lavender);
+  background: linear-gradient(180deg, #DCE8E2 0%, #FFFFFF 55%, #E8F0EC 100%);
   box-shadow: var(--shadow-md);
 }
 
 body[data-theme="dark"] .hero-banner {
-  background: linear-gradient(180deg, #21104F 0%, #2E176B 55%, #1A0D3F 100%);
-  border-color: rgba(185, 166, 219, 0.45);
+  background: linear-gradient(180deg, #132E24 0%, #1B4D3E 55%, #0E221A 100%);
+  border-color: rgba(127, 209, 174, 0.35);
 }
 
 .hero-banner-inner {
@@ -611,11 +611,11 @@ body[data-theme="dark"] .ribbon-tag {
 
 .book-card.active {
   border: 2px solid var(--primary);
-  background: linear-gradient(135deg, #EDE6FA 0%, #FFFFFF 60%, #E7DDF6 100%);
+  background: linear-gradient(135deg, #DCE8E2 0%, #FFFFFF 60%, #E8F0EC 100%);
 }
 
 body[data-theme="dark"] .book-card.active {
-  background: linear-gradient(135deg, #331B73 0%, #1F114A 100%);
+  background: linear-gradient(135deg, #1B4D3E 0%, #13251E 100%);
 }
 
 .book-card-title {
@@ -719,6 +719,12 @@ body[data-theme="dark"] .test-card.active .test-card-sub {
   background: var(--primary);
   border-color: var(--primary);
   color: var(--on-primary);
+}
+
+.mode-pill:disabled,
+.nav-item.is-locked {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 /* =========================================================

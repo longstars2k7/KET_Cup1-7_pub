@@ -507,10 +507,20 @@
   }
 
   function renderModePills() {
+    const submitted = isTestSubmitted();
+    if (!submitted && state.mode === "answerkey") {
+      state.mode = "practice";
+    }
     document.querySelectorAll("#modePills .mode-pill").forEach(pill => {
+      const isKey = pill.dataset.mode === "answerkey";
+      pill.disabled = isKey && !submitted;
+      pill.title = isKey && !submitted ? "Hãy làm và nộp bài đề này trước khi xem đáp án" : "";
       pill.classList.toggle("active", pill.dataset.mode === state.mode);
     });
     document.querySelectorAll(".nav-item[data-nav]").forEach(item => {
+      const isKey = item.dataset.nav === "answerkey";
+      item.classList.toggle("is-locked", isKey && !submitted);
+      item.title = isKey && !submitted ? "Hãy làm và nộp bài đề này trước khi xem đáp án" : "";
       item.classList.toggle("active", item.dataset.nav === state.mode);
     });
   }
@@ -1375,7 +1385,7 @@
 
   function renderMainContent() {
     renderResultSummaryCard();
-    if (state.mode === "answerkey") {
+    if (state.mode === "answerkey" && isTestSubmitted()) {
       renderAnswerKeyView();
     } else if (state.mode === "stats") {
       renderStatsView();
@@ -1399,6 +1409,10 @@
   function initGlobalEvents() {
     document.querySelectorAll("#modePills .mode-pill").forEach(pill => {
       pill.addEventListener("click", () => {
+        if (pill.dataset.mode === "answerkey" && !isTestSubmitted()) {
+          alert("Bạn cần hoàn thành và nộp bài đề này trước khi xem đáp án.");
+          return;
+        }
         state.mode = pill.dataset.mode;
         renderModePills();
         renderMainContent();
@@ -1407,6 +1421,10 @@
 
     document.querySelectorAll(".nav-item[data-nav]").forEach(item => {
       item.addEventListener("click", () => {
+        if (item.dataset.nav === "answerkey" && !isTestSubmitted()) {
+          alert("Bạn cần hoàn thành và nộp bài đề này trước khi xem đáp án.");
+          return;
+        }
         state.mode = item.dataset.nav;
         renderModePills();
         renderMainContent();
