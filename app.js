@@ -19,6 +19,7 @@
     testId: "t1",
     mode: "practice", // practice | answerkey | stats
     theme: "light",   // light | dark
+    railCollapsed: false,
     partId: "part1",
     timerSeconds: DEFAULT_TIMER_SEC,
     timerRunning: false,
@@ -28,6 +29,7 @@
     flagged: {},      // { "ket1_t1": { "1": true, ... } }
     manualCorrect: {},// { "ket1_t1": { "16": true, ... } }
     submitted: {},    // { "ket1_t1": true }
+    remainingTimes: {},// { "ket1_t1": 1120 }
     playedAudios: {}  // { "assets/audio/...": true }
   };
 
@@ -47,10 +49,12 @@
       if (saved.bookId && DATA.books.some(b => b.id === saved.bookId)) state.bookId = saved.bookId;
       if (saved.testId) state.testId = saved.testId;
       if (saved.theme === "dark" || saved.theme === "light") state.theme = saved.theme;
+      if (typeof saved.railCollapsed === "boolean") state.railCollapsed = saved.railCollapsed;
       if (saved.answers) state.answers = saved.answers;
       if (saved.flagged) state.flagged = saved.flagged;
       if (saved.manualCorrect) state.manualCorrect = saved.manualCorrect;
       if (saved.submitted) state.submitted = saved.submitted;
+      if (saved.remainingTimes) state.remainingTimes = saved.remainingTimes;
       if (saved.playedAudios) state.playedAudios = saved.playedAudios;
     } catch (e) {
       // ignore storage errors
@@ -63,10 +67,12 @@
         bookId: state.bookId,
         testId: state.testId,
         theme: state.theme,
+        railCollapsed: state.railCollapsed,
         answers: state.answers,
         flagged: state.flagged,
         manualCorrect: state.manualCorrect,
         submitted: state.submitted,
+        remainingTimes: state.remainingTimes,
         playedAudios: state.playedAudios
       }));
       const el = document.getElementById("saveStatusText");
@@ -259,12 +265,16 @@
     const btnToggle = document.getElementById("btnTimerToggle");
     const btnFinish = document.getElementById("btnFinishTest");
     const submitted = isTestSubmitted();
+    const k = testKey();
+    const displaySeconds = submitted && typeof state.remainingTimes[k] === "number"
+      ? state.remainingTimes[k]
+      : state.timerSeconds;
 
-    const formatted = formatTime(state.timerSeconds);
+    const formatted = formatTime(displaySeconds);
     clock.textContent = formatted;
     floatingClock.textContent = formatted;
 
-    const isRed = state.timerSeconds <= FIVE_MIN_SEC;
+    const isRed = displaySeconds <= FIVE_MIN_SEC;
     clock.classList.toggle("is-red", isRed);
     clock.classList.toggle("is-green", !isRed);
     floatingBox.classList.toggle("is-red", isRed);
@@ -276,9 +286,12 @@
     }
 
     if (state.timerFinished || submitted) {
-      meta.textContent = submitted ? "Đã nộp bài & chấm điểm" : "Hết thời gian làm bài";
+      const usedSec = Math.max(0, DEFAULT_TIMER_SEC - displaySeconds);
+      meta.textContent = submitted
+        ? `Đã nộp bài & chấm điểm · Còn lại ${formatted} (đã làm ${formatTime(usedSec)})`
+        : "Hết thời gian làm bài";
       btnToggle.disabled = false;
-      btnToggle.textContent = "Đặt lại đồng hồ";
+      btnToggle.textContent = submitted ? "Làm lại đề này" : "Đặt lại đồng hồ";
       btnFinish.disabled = submitted;
       btnFinish.textContent = submitted ? "Đã gửi bài" : "Gửi toàn bộ bài";
     } else if (state.timerRunning) {
@@ -320,8 +333,10 @@
   function beginExam() {
     if (state.timerRunning || isTestSubmitted()) return;
     enterFullscreen();
+    state.railCollapsed = true;
     state.timerRunning = true;
     state.mode = "practice";
+    savePersisted();
     renderAll();
     startAudioFromStartButton();
     timerInterval = setInterval(() => {
@@ -339,7 +354,11 @@
   }
 
   function toggleTimer() {
-    if (state.timerFinished || isTestSubmitted()) {
+    if (isTestSubmitted()) {
+      resetCurrentTest();
+      return;
+    }
+    if (state.timerFinished) {
       resetTimer();
       return;
     }
@@ -527,6 +546,7 @@
 
   function applyTheme() {
     document.body.setAttribute("data-theme", state.theme);
+    document.body.classList.toggle("rail-collapsed", Boolean(state.railCollapsed));
   }
 
   function toggleManualCorrect(qNum) {
@@ -1197,11 +1217,39 @@
   function submitCurrentTest() {
     clearInterval(timerInterval);
     state.timerRunning = false;
-    state.submitted[testKey()] = true;
+    const k = testKey();
+    state.submitted[k] = true;
+    state.remainingTimes[k] = state.timerSeconds;
     state.resultTableOpen = true;
     savePersisted();
     renderAll();
     window.scrollTo({ top: 380, behavior: "smooth" });
+  }
+
+  function resetCurrentTest() {
+    const k = testKey();
+    const test = getCurrentTest();
+    delete state.answers[k];
+    delete state.flagged[k];
+    delete state.manualCorrect[k];
+    delete state.submitted[k];
+    delete state.remainingTimes[k];
+
+    if (test.audio.mode === "single") {
+      delete state.playedAudios[test.audio.src];
+    } else {
+      Object.values(test.audio.tracks).forEach(src => delete state.playedAudios[src]);
+    }
+
+    const audioEl = document.getElementById("audioPlayer");
+    audioEl.pause();
+    audioEl.currentTime = 0;
+    lastValidAudioTime = 0;
+
+    state.mode = "practice";
+    resetTimer();
+    savePersisted();
+    renderAll();
   }
 
   function bindWorkspaceEvents() {
@@ -1322,6 +1370,24 @@
     document.getElementById("btnPreExamStart").addEventListener("click", toggleTimer);
   }
 
+  function renderSmallDonutSvg(ratio, centerText, subText, color) {
+    const r = 46;
+    const c = 2 * Math.PI * r;
+    const len = Math.max(0, Math.min(1, ratio)) * c;
+    return `
+      <div class="pie-chart-box" style="width:116px;height:116px;">
+        <svg class="pie-svg" viewBox="0 0 116 116" style="width:116px;height:116px;">
+          <circle cx="58" cy="58" r="${r}" fill="none" stroke="rgba(27, 77, 62, 0.14)" stroke-width="14"></circle>
+          ${len > 0 ? `<circle cx="58" cy="58" r="${r}" fill="none" stroke="${color}" stroke-width="14" stroke-dasharray="${len} ${c}" stroke-dashoffset="0" stroke-linecap="round"></circle>` : ""}
+        </svg>
+        <div class="pie-center">
+          <span class="pie-center-score" style="font-size:18px;">${centerText}</span>
+          <span class="pie-center-sub">${subText}</span>
+        </div>
+      </div>
+    `;
+  }
+
   function renderStatsView() {
     let totalSubmitted = 0;
     let totalCorrectAll = 0;
@@ -1330,7 +1396,7 @@
     const bookCardsHtml = DATA.books.map(b => {
       let bDone = 0;
       let bCorrect = 0;
-      const rows = b.tests.map(t => {
+      const testStats = b.tests.map(t => {
         const sub = isTestSubmitted(b.id, t.id);
         const { answered, correct, total, score5 } = computeTestScore(b, t);
         if (sub) {
@@ -1339,41 +1405,80 @@
           totalSubmitted++;
           totalCorrectAll += correct;
         }
+        return { t, sub, answered, correct, total, score5 };
+      });
+
+      const cupAvg5 = bDone > 0 ? formatScore5(bCorrect / bDone, 25) : "0";
+      const barsHtml = testStats.map(({ t, sub, score5 }) => {
+        const pctHeight = sub ? Math.max(8, Math.round((Number(score5) / 5) * 100)) : 0;
         return `
-          <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid rgba(185,166,219,0.3);font-size:13px;">
-            <span><strong>${escapeHtml(t.title)}</strong></span>
-            <span>${sub ? `<strong style="color:var(--emerald-dark)">${score5}/5 (${correct}/${total})</strong>` : (answered > 0 ? `Đang làm (${answered}/${total})` : "Chưa làm")}</span>
+          <div class="cup-bar-col">
+            <span class="cup-bar-val">${sub ? score5 : "—"}</span>
+            <div class="cup-bar-track">
+              <div class="cup-bar-fill ${sub ? "" : "empty"}" style="height:${pctHeight}%;"></div>
+            </div>
+            <span class="cup-bar-lbl">${escapeHtml(t.title.replace("Test ", "T"))}</span>
           </div>
         `;
       }).join("");
 
-      const pctDone = Math.round((bDone / b.tests.length) * 100);
+      const rows = testStats.map(({ t, sub, answered, correct, total, score5 }) => `
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid var(--outline);font-size:13px;">
+          <span><strong>${escapeHtml(t.title)}</strong></span>
+          <span>${sub ? `<strong style="color:var(--emerald-dark)">${score5}/5 (${correct}/${total})</strong>` : (answered > 0 ? `Đang làm (${answered}/${total})` : "Chưa làm")}</span>
+        </div>
+      `).join("");
+
       return `
         <div class="card">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
             <strong style="font-size:15px;color:var(--primary);">${escapeHtml(b.title)}</strong>
-            <span class="pill pill-indigo">${bDone}/4 đề</span>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <span class="pill pill-indigo">${bDone}/4 đề</span>
+              <span class="pill" style="background:rgba(201,155,59,0.16);color:var(--gold-dark);">TB: ${cupAvg5}/5</span>
+            </div>
           </div>
-          <div class="progress-track" style="margin-bottom:10px;">
-            <div class="progress-fill" style="width:${pctDone}%;background:var(--emerald);"></div>
-          </div>
+          <div class="cup-bar-chart" aria-label="Biểu đồ điểm ${escapeHtml(b.title)}">${barsHtml}</div>
           ${rows}
         </div>
       `;
     }).join("");
 
     const avgScore5 = totalSubmitted > 0 ? formatScore5(totalCorrectAll / totalSubmitted, 25) : "0";
+    const pctTests = Math.round((totalSubmitted / totalTests) * 100);
+    const pctScore5 = Math.round((Number(avgScore5) / 5) * 100);
+
     document.getElementById("mainContent").innerHTML = `
       <div class="guide-card">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
           <div>
             <h2 class="section-heading" style="margin:0 0 4px;">Thống kê tiến độ ôn luyện KET · CUP 1–4</h2>
             <p style="margin:0;font-size:13px;color:var(--on-surface-muted);">
-              Đã hoàn thành: <strong>${totalSubmitted}/${totalTests} đề</strong> · Điểm trung bình (thang 5): <strong>${avgScore5}/5</strong>
+              Tổng hợp kết quả các đề Listening đã hoàn thành theo thang điểm 5.
             </p>
           </div>
           <button class="btn btn-primary" id="btnStatsToPractice" type="button">Quay lại Ôn luyện</button>
         </div>
+
+        <div class="stats-overview-charts">
+          <div class="stats-pie-card">
+            ${renderSmallDonutSvg(totalSubmitted / totalTests, `${totalSubmitted}/${totalTests}`, `${pctTests}%`, "#1B4D3E")}
+            <div class="stats-pie-info">
+              <span class="stats-pie-title">Tiến độ hoàn thành</span>
+              <span class="stats-pie-value">${totalSubmitted} / ${totalTests} đề</span>
+              <span class="stats-pie-sub">Đã nộp &amp; chấm điểm (${pctTests}%)</span>
+            </div>
+          </div>
+          <div class="stats-pie-card">
+            ${renderSmallDonutSvg(Number(avgScore5) / 5, `${avgScore5}/5`, `${pctScore5}%`, "#2F855A")}
+            <div class="stats-pie-info">
+              <span class="stats-pie-title">Điểm trung bình (thang 5)</span>
+              <span class="stats-pie-value">${avgScore5} / 5</span>
+              <span class="stats-pie-sub">Tính trên ${totalSubmitted} đề đã hoàn thành</span>
+            </div>
+          </div>
+        </div>
+
         <div class="stats-books-grid">${bookCardsHtml}</div>
       </div>
     `;
@@ -1439,33 +1544,26 @@
     };
     const btnRailTheme = document.getElementById("btnThemeToggleRail");
     const btnTopTheme = document.getElementById("btnThemeToggleTop");
+    const btnToggleRail = document.getElementById("btnToggleRail");
+    const btnRestoreRail = document.getElementById("btnRestoreRail");
     if (btnRailTheme) btnRailTheme.addEventListener("click", toggleTheme);
     if (btnTopTheme) btnTopTheme.addEventListener("click", toggleTheme);
+    if (btnToggleRail) {
+      btnToggleRail.addEventListener("click", () => {
+        state.railCollapsed = true;
+        applyTheme();
+        savePersisted();
+      });
+    }
+    if (btnRestoreRail) {
+      btnRestoreRail.addEventListener("click", () => {
+        state.railCollapsed = false;
+        applyTheme();
+        savePersisted();
+      });
+    }
 
-    document.getElementById("btnResetTest").addEventListener("click", () => {
-      const k = testKey();
-      const test = getCurrentTest();
-      delete state.answers[k];
-      delete state.flagged[k];
-      delete state.manualCorrect[k];
-      delete state.submitted[k];
-
-      // Allow re-listening when resetting the test
-      if (test.audio.mode === "single") {
-        delete state.playedAudios[test.audio.src];
-      } else {
-        Object.values(test.audio.tracks).forEach(src => delete state.playedAudios[src]);
-      }
-
-      const audioEl = document.getElementById("audioPlayer");
-      audioEl.pause();
-      audioEl.currentTime = 0;
-      lastValidAudioTime = 0;
-
-      resetTimer();
-      savePersisted();
-      renderAll();
-    });
+    document.getElementById("btnResetTest").addEventListener("click", resetCurrentTest);
 
     document.getElementById("btnTimerToggle").addEventListener("click", toggleTimer);
     document.getElementById("btnFinishTest").addEventListener("click", submitCurrentTest);
