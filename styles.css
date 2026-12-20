@@ -1146,7 +1146,13 @@ body[data-theme="dark"] .q-card.is-wrong {
   transition: all 0.12s ease;
 }
 
-.opt-btn-abc:hover {
+.opt-btn-abc:disabled,
+.opt-btn-row:disabled,
+.sheet-pill:disabled {
+  cursor: default;
+}
+
+.opt-btn-abc:hover:not(:disabled) {
   border-color: var(--primary);
   background: rgba(27, 77, 62, 0.05);
 }

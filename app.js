@@ -389,16 +389,16 @@
     const submitted = isTestSubmitted();
     const alreadyPlayedOnce = Boolean(state.playedAudios[currentAudioSrc]);
 
-    // Seek controls hidden; after submission audio is stopped & locked
-    btnBack.style.display = "none";
-    btnFwd.style.display = "none";
-    progressWrap.classList.remove("seekable");
+    // Seek controls only visible/enabled AFTER submission
+    btnBack.style.display = submitted ? "inline-flex" : "none";
+    btnFwd.style.display = submitted ? "inline-flex" : "none";
+    progressWrap.classList.toggle("seekable", submitted);
 
     if (submitted) {
-      lockTag.textContent = "🔒 Đã nộp bài · Không phát audio";
-      lockTag.classList.remove("unlocked");
-      btnPlay.disabled = true;
-      btnPlay.textContent = "Đã nộp bài · Khóa audio";
+      lockTag.textContent = "🔓 Đã nộp bài · Bật/tạm dừng tự do";
+      lockTag.classList.add("unlocked");
+      btnPlay.disabled = false;
+      btnPlay.textContent = audioEl.paused ? "▶ Phát Audio" : "⏸ Tạm dừng";
     } else if (alreadyPlayedOnce) {
       lockTag.textContent = "🔒 Đã nghe 1/1 lần";
       lockTag.classList.remove("unlocked");
@@ -441,7 +441,7 @@
       targetSrc = test.audio.src;
       badge.textContent = "FULL TEST AUDIO";
       title.textContent = `${book.title} · ${test.title}`;
-      sub.textContent = submitted ? "Đã nộp bài · Đã tắt phát audio" : "1 file audio · Chỉ nghe 1 lần, không tua khi đang làm bài";
+      sub.textContent = submitted ? "Đã nộp bài · Bật/tạm dừng hoặc tua lại audio tùy ý" : "1 file audio · Chỉ nghe 1 lần, không tua khi đang làm bài";
     } else {
       targetSrc = test.audio.tracks[state.partId] || test.audio.tracks.part1;
       const partIdx = PARTS_META.findIndex(p => p.id === state.partId) + 1;
@@ -449,7 +449,7 @@
       const trackNum = trackMatch ? trackMatch[1] : String(partIdx).padStart(2, "0");
       badge.textContent = `PART ${partIdx} · TRACK ${trackNum}`;
       title.textContent = `${book.title} · ${test.title} · Part ${partIdx}`;
-      sub.textContent = submitted ? "Đã nộp bài · Đã tắt phát audio" : "Mỗi Part nghe 1 lần · Không tua khi đang làm bài";
+      sub.textContent = submitted ? "Đã nộp bài · Bật/tạm dừng hoặc tua lại audio tùy ý" : "Mỗi Part nghe 1 lần · Không tua khi đang làm bài";
     }
 
     if (currentAudioSrc !== targetSrc) {
@@ -773,7 +773,7 @@
               } else if (userVal === letter) {
                 cls = "selected";
               }
-              return `<button type="button" class="opt-btn-abc ${cls}" data-q="${q.num}" data-val="${letter}">${letter}</button>`;
+              return `<button type="button" class="opt-btn-abc ${cls}" data-q="${q.num}" data-val="${letter}" ${submitted ? "disabled" : ""}>${letter}</button>`;
             }).join("")}
           </div>
           ${submitted ? `<div class="q-feedback ${ok ? "ok" : "err"}">${ok ? "✓ Chính xác" : `✗ Sai · Đáp án đúng: ${escapeHtml(keyVal)}`}</div>` : ""}
@@ -883,7 +883,7 @@
                 cls = "selected";
               }
               return `
-                <button type="button" class="opt-btn-row ${cls}" data-q="${q.num}" data-val="${letter}">
+                <button type="button" class="opt-btn-row ${cls}" data-q="${q.num}" data-val="${letter}" ${submitted ? "disabled" : ""}>
                   <span class="opt-letter">${letter}</span>
                   <span>${escapeHtml(q.options[letter] || "")}</span>
                 </button>
@@ -977,7 +977,7 @@
                 } else if (userVal === letter) {
                   cls = "selected";
                 }
-                return `<button type="button" class="sheet-pill ${cls}" data-q="${q}" data-val="${letter}">${letter}</button>`;
+                return `<button type="button" class="sheet-pill ${cls}" data-q="${q}" data-val="${letter}" ${submitted ? "disabled" : ""}>${letter}</button>`;
               }).join("")}
             </div>
             ${renderFlagButton(q, flags)}
@@ -996,7 +996,7 @@
                 } else if (userVal === letter) {
                   cls = "selected";
                 }
-                return `<button type="button" class="sheet-pill ${cls}" data-q="${q}" data-val="${letter}">${letter}</button>`;
+                return `<button type="button" class="sheet-pill ${cls}" data-q="${q}" data-val="${letter}" ${submitted ? "disabled" : ""}>${letter}</button>`;
               }).join("")}
             </div>
             ${renderFlagButton(q, flags)}
@@ -1025,7 +1025,7 @@
 
         <div class="sheet-rows">${rowsHtml}</div>
 
-        <button class="btn btn-primary" id="btnSubmitPart" type="button" style="width:100%;">
+        <button class="btn btn-primary" id="btnSubmitPart" type="button" style="width:100%;" ${submitted ? "disabled" : ""}>
           ${submitted ? "Đã nộp bài" : (isLastPart ? "Nộp bài & Chấm điểm" : "Gửi bài Part này")}
         </button>
 
@@ -1593,10 +1593,18 @@
     const audioEl = document.getElementById("audioPlayer");
 
     document.getElementById("btnAudioPlay").addEventListener("click", () => {
-      if (isTestSubmitted()) return;
-      if (!state.timerRunning || state.playedAudios[currentAudioSrc]) return;
+      const submitted = isTestSubmitted();
+      if (!submitted) {
+        if (!state.timerRunning || state.playedAudios[currentAudioSrc]) return;
+        if (audioEl.paused) {
+          audioEl.play().catch(() => {});
+        }
+        return;
+      }
       if (audioEl.paused) {
         audioEl.play().catch(() => {});
+      } else {
+        audioEl.pause();
       }
     });
 
