@@ -17,7 +17,8 @@
   const state = {
     bookId: "ket1",
     testId: "t1",
-    mode: "practice", // practice | answerkey
+    mode: "practice", // practice | answerkey | stats
+    theme: "light",   // light | dark
     partId: "part1",
     timerSeconds: DEFAULT_TIMER_SEC,
     timerRunning: false,
@@ -45,6 +46,7 @@
       const saved = JSON.parse(raw);
       if (saved.bookId && DATA.books.some(b => b.id === saved.bookId)) state.bookId = saved.bookId;
       if (saved.testId) state.testId = saved.testId;
+      if (saved.theme === "dark" || saved.theme === "light") state.theme = saved.theme;
       if (saved.answers) state.answers = saved.answers;
       if (saved.flagged) state.flagged = saved.flagged;
       if (saved.manualCorrect) state.manualCorrect = saved.manualCorrect;
@@ -60,6 +62,7 @@
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         bookId: state.bookId,
         testId: state.testId,
+        theme: state.theme,
         answers: state.answers,
         flagged: state.flagged,
         manualCorrect: state.manualCorrect,
@@ -507,6 +510,13 @@
     document.querySelectorAll("#modePills .mode-pill").forEach(pill => {
       pill.classList.toggle("active", pill.dataset.mode === state.mode);
     });
+    document.querySelectorAll(".nav-item[data-nav]").forEach(item => {
+      item.classList.toggle("active", item.dataset.nav === state.mode);
+    });
+  }
+
+  function applyTheme() {
+    document.body.setAttribute("data-theme", state.theme);
   }
 
   function toggleManualCorrect(qNum) {
@@ -559,7 +569,7 @@
         <h3 class="result-summary-title">${escapeHtml(book.title)} · ${escapeHtml(test.title)} · Đúng ${correct}/${total} câu (${score5}/5 điểm)</h3>
         <p class="result-summary-sub">Đã hoàn thành bài thi Paper 2 Listening. Bạn có thể tua và nghe lại audio hoặc bấm nút "Đúng" để tự chấm bổ sung.</p>
         ${renderPieChartHtml(answered, correct, total)}
-        <button class="btn-outline" id="btnOpenFullKey" type="button">Xem đáp án và Test Key mẫu gốc</button>
+        <button class="btn btn-outline" id="btnOpenFullKey" type="button">Xem đáp án và Test Key mẫu gốc</button>
         <div>
           <button class="result-table-toggle" id="btnToggleResultTable" type="button">
             ${state.resultTableOpen ? "▼" : "▶"} Xem đúng / sai từng câu
@@ -985,7 +995,7 @@
 
         <div class="sheet-rows">${rowsHtml}</div>
 
-        <button class="btn-primary" id="btnSubmitPart" type="button" style="width:100%;">
+        <button class="btn btn-primary" id="btnSubmitPart" type="button" style="width:100%;">
           ${submitted ? "Đã nộp bài" : (isLastPart ? "Nộp bài & Chấm điểm" : "Gửi bài Part này")}
         </button>
 
@@ -1059,8 +1069,8 @@
         <div class="part-body">
           ${partHtml}
           <div class="part-footer-nav">
-            <button class="btn-outline" id="btnPrevPart" type="button" ${partIdx === 0 ? "disabled" : ""}>← Phần trước</button>
-            <button class="btn-primary" id="btnNextPart" type="button" ${partIdx === PARTS_META.length - 1 ? "disabled" : ""}>Phần tiếp →</button>
+            <button class="btn btn-outline" id="btnPrevPart" type="button" ${partIdx === 0 ? "disabled" : ""}>← Phần trước</button>
+            <button class="btn btn-primary" id="btnNextPart" type="button" ${partIdx === PARTS_META.length - 1 ? "disabled" : ""}>Phần tiếp →</button>
           </div>
         </div>
       </div>
@@ -1133,7 +1143,7 @@
               Đã trả lời: <strong>${answered}/${total}</strong> · Số câu đúng: <strong>${correct}/${total}</strong> (${Math.round((correct / total) * 100)}%) · Số điểm: <strong>${score5}/5</strong>
             </div>
           </div>
-          <button class="btn-primary" id="btnBackToPractice" type="button">Quay lại làm bài</button>
+          <button class="btn btn-primary" id="btnBackToPractice" type="button">Quay lại làm bài</button>
         </div>
         ${renderPieChartHtml(answered, correct, total)}
         <table class="guide-table">
@@ -1296,16 +1306,79 @@
         <p class="pre-exam-desc">
           Giao diện làm bài đang được ẩn trước khi bắt đầu. Ấn <strong>Bắt đầu làm bài</strong> và xác nhận quy chế để mở đề thi, tự động vào chế độ toàn màn hình và phát audio.
         </p>
-        <button class="btn-primary" id="btnPreExamStart" type="button">Bắt đầu làm bài</button>
+        <button class="btn btn-primary" id="btnPreExamStart" type="button">Bắt đầu làm bài</button>
       </div>
     `;
     document.getElementById("btnPreExamStart").addEventListener("click", toggleTimer);
+  }
+
+  function renderStatsView() {
+    let totalSubmitted = 0;
+    let totalCorrectAll = 0;
+    const totalTests = DATA.books.reduce((acc, b) => acc + b.tests.length, 0);
+
+    const bookCardsHtml = DATA.books.map(b => {
+      let bDone = 0;
+      let bCorrect = 0;
+      const rows = b.tests.map(t => {
+        const sub = isTestSubmitted(b.id, t.id);
+        const { answered, correct, total, score5 } = computeTestScore(b, t);
+        if (sub) {
+          bDone++;
+          bCorrect += correct;
+          totalSubmitted++;
+          totalCorrectAll += correct;
+        }
+        return `
+          <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 0;border-bottom:1px solid rgba(185,166,219,0.3);font-size:13px;">
+            <span><strong>${escapeHtml(t.title)}</strong></span>
+            <span>${sub ? `<strong style="color:var(--emerald-dark)">${score5}/5 (${correct}/${total})</strong>` : (answered > 0 ? `Đang làm (${answered}/${total})` : "Chưa làm")}</span>
+          </div>
+        `;
+      }).join("");
+
+      const pctDone = Math.round((bDone / b.tests.length) * 100);
+      return `
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <strong style="font-size:15px;color:var(--primary);">${escapeHtml(b.title)}</strong>
+            <span class="pill pill-indigo">${bDone}/4 đề</span>
+          </div>
+          <div class="progress-track" style="margin-bottom:10px;">
+            <div class="progress-fill" style="width:${pctDone}%;background:var(--emerald);"></div>
+          </div>
+          ${rows}
+        </div>
+      `;
+    }).join("");
+
+    const avgScore5 = totalSubmitted > 0 ? formatScore5(totalCorrectAll / totalSubmitted, 25) : "0";
+    document.getElementById("mainContent").innerHTML = `
+      <div class="guide-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+          <div>
+            <h2 class="section-heading" style="margin:0 0 4px;">Thống kê tiến độ ôn luyện KET · CUP 1–4</h2>
+            <p style="margin:0;font-size:13px;color:var(--on-surface-muted);">
+              Đã hoàn thành: <strong>${totalSubmitted}/${totalTests} đề</strong> · Điểm trung bình (thang 5): <strong>${avgScore5}/5</strong>
+            </p>
+          </div>
+          <button class="btn btn-primary" id="btnStatsToPractice" type="button">Quay lại Ôn luyện</button>
+        </div>
+        <div class="stats-books-grid">${bookCardsHtml}</div>
+      </div>
+    `;
+    document.getElementById("btnStatsToPractice").addEventListener("click", () => {
+      state.mode = "practice";
+      renderAll();
+    });
   }
 
   function renderMainContent() {
     renderResultSummaryCard();
     if (state.mode === "answerkey") {
       renderAnswerKeyView();
+    } else if (state.mode === "stats") {
+      renderStatsView();
     } else if (!isExamStarted()) {
       renderPreExamGate();
     } else {
@@ -1314,6 +1387,7 @@
   }
 
   function renderAll() {
+    applyTheme();
     renderBooks();
     renderTests();
     renderModePills();
@@ -1330,6 +1404,25 @@
         renderMainContent();
       });
     });
+
+    document.querySelectorAll(".nav-item[data-nav]").forEach(item => {
+      item.addEventListener("click", () => {
+        state.mode = item.dataset.nav;
+        renderModePills();
+        renderMainContent();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+    });
+
+    const toggleTheme = () => {
+      state.theme = state.theme === "dark" ? "light" : "dark";
+      applyTheme();
+      savePersisted();
+    };
+    const btnRailTheme = document.getElementById("btnThemeToggleRail");
+    const btnTopTheme = document.getElementById("btnThemeToggleTop");
+    if (btnRailTheme) btnRailTheme.addEventListener("click", toggleTheme);
+    if (btnTopTheme) btnTopTheme.addEventListener("click", toggleTheme);
 
     document.getElementById("btnResetTest").addEventListener("click", () => {
       const k = testKey();

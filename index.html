@@ -2,146 +2,218 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>KET · CUP 1–4 — Ôn luyện Listening</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%232E1470'/%3E%3Cpath d='M16 18h14c4 0 6 2 6 6v24c-2-2-4-3-7-3H16V18zm32 0H34c-4 0-6 2-6 6v24c2-2 4-3 7-3h13V18z' fill='%23FFFFFF'/%3E%3Ccircle cx='48' cy='16' r='7' fill='%23F5A623'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Newsreader:opsz,wght@6..72,500;6..72,600;6..72,700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
-<body>
-  <header class="topbar">
-    <div class="topbar-inner">
-      <div class="brand-group">
-        <div class="brand-logo">KET<span>/ CUP 1–4</span></div>
-        <span class="badge-original">ĐỀ GỐC NGUYÊN BẢN</span>
+<body data-theme="light">
+  <!-- Sticky Rounded Timer Strip (visible during active test) -->
+  <div class="sticky-timer-wrap" id="stickyTimerWrap">
+    <div class="sticky-timer-strip is-green" id="floatingTimer" aria-live="polite">
+      <div class="sticky-timer-head">
+        <span class="floating-timer-label">Thời gian làm bài còn lại</span>
+        <span class="floating-timer-sub">Paper 2 · Listening</span>
       </div>
-      <div class="save-status">
-        <span class="save-dot"></span>
-        <span id="saveStatusText">Tự lưu trên thiết bị</span>
-      </div>
+      <div class="floating-timer-clock mono" id="floatingTimerClock">00:30:00</div>
     </div>
-    <div class="sticky-timer-wrap">
-      <div class="sticky-timer-strip is-green" id="floatingTimer" aria-live="polite">
-        <div class="sticky-timer-head">
-          <span class="floating-timer-label">Thời gian làm bài còn lại</span>
-          <span class="floating-timer-sub">Paper 2 · Listening</span>
-        </div>
-        <div class="floating-timer-clock" id="floatingTimerClock">00:30:00</div>
-      </div>
-    </div>
-  </header>
+  </div>
 
-  <main class="container">
-    <!-- Hero -->
-    <section class="hero">
-      <div>
-        <div class="hero-eyebrow">CAMBRIDGE KEY ENGLISH TEST · CUP 1–4</div>
-        <h1 class="hero-title">Ôn luyện theo sách.<br />Từng phần, từng đề.</h1>
-        <p class="hero-subtitle">
-          Nội dung đề Listening nguyên bản từ Cambridge KET 1–4<br />
-          Paper 2 · Listening (Part 1 – Part 5 · 25 câu/đề)
-        </p>
-      </div>
-      <aside class="hero-note">
-        <div class="hero-note-title">Giữ nguyên bản gốc</div>
-        <div class="hero-note-desc">
-          Đầy đủ 16 đề Listening (400 câu) từ CUP 1 đến CUP 4<br />
-          Nghe audio gốc · Tự chấm điểm &amp; xem Test Key
-        </div>
-      </aside>
-    </section>
+  <div class="app-shell">
+    <!-- Desktop Left Navigation Rail -->
+    <aside class="nav-rail" aria-label="Điều hướng chính">
+      <div class="rail-brand" title="KET CUP 1–4 Listening">KET</div>
 
-    <!-- 4 Books -->
-    <section class="book-grid listening-book-grid" id="bookGrid" aria-label="Chọn bộ sách KET"></section>
+      <button class="nav-item active" data-nav="practice" type="button">
+        <span class="nav-item-pill">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a9 9 0 0 0-9 9v7c0 1.1.9 2 2 2h4v-8H5v-1a7 7 0 0 1 14 0v1h-4v8h4c1.1 0 2-.9 2-2v-7a9 9 0 0 0-9-9z"/></svg>
+        </span>
+        <span>Ôn luyện</span>
+      </button>
 
-    <!-- Current Book Title & 4 Tests -->
-    <h2 class="section-heading" id="currentBookHeading">KET – CUP 1</h2>
-    <section class="test-grid" id="testGrid" aria-label="Chọn đề thi"></section>
+      <button class="nav-item" data-nav="answerkey" type="button">
+        <span class="nav-item-pill">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M19 3H5c-1.1 0-2 .9-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V5a2 2 0 0 0-2-2zm-9 14-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
+        </span>
+        <span>Đáp án</span>
+      </button>
 
-    <!-- Mode Pills + Reset -->
-    <section class="mode-row">
-      <div class="mode-pills" id="modePills">
-        <button class="mode-pill active" data-mode="practice">Listening</button>
-        <button class="mode-pill" data-mode="answerkey">Đáp án &amp; Bảng điểm</button>
-      </div>
-      <button class="btn-outline" id="btnResetTest">Làm lại đề này</button>
-    </section>
+      <button class="nav-item" data-nav="stats" type="button">
+        <span class="nav-item-pill">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M5 9.2h3V19H5V9.2zM10.6 5h2.8v14h-2.8V5zm5.6 8H19v6h-2.8v-6z"/></svg>
+        </span>
+        <span>Thống kê</span>
+      </button>
 
-    <!-- Timer Bar -->
-    <section class="timer-bar" id="timerBar">
-      <div class="timer-left">
-        <div>
-          <span class="timer-label">THỜI GIAN CÒN LẠI</span>
-          <span class="timer-clock is-green" id="timerClock">00:30:00</span>
-        </div>
-        <span class="timer-meta" id="timerMeta">Chưa bắt đầu · 30 phút (bao gồm 8 phút chuyển đáp án)</span>
-      </div>
-      <div class="timer-actions">
-        <button class="btn-outline" id="btnTimerToggle">Bắt đầu làm bài</button>
-        <button class="btn-primary" id="btnFinishTest">Gửi toàn bộ bài</button>
-      </div>
-    </section>
+      <div style="flex:1;"></div>
 
-    <!-- Audio Player Bar -->
-    <section class="audio-bar" id="audioBar" aria-label="Trình phát Audio">
-      <div class="audio-info">
-        <span class="audio-badge" id="audioBadge">AUDIO GỐC</span>
-        <div>
-          <div class="audio-title" id="audioTitle">KET – CUP 1 · Test 1</div>
-          <div class="audio-sub" id="audioSub">Nghe 1 lần · Không tua khi làm bài</div>
-        </div>
-      </div>
+      <button class="icon-btn" id="btnThemeToggleRail" type="button" title="Đổi giao diện Sáng / Tối" aria-label="Đổi giao diện">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>
+      </button>
+    </aside>
 
-      <audio id="audioPlayer" preload="metadata" style="display:none;"></audio>
-
-      <div class="custom-audio-controls">
-        <button class="btn-primary audio-play-btn" id="btnAudioPlay" type="button">▶ Phát Audio</button>
-        <button class="tool-btn" id="btnSeekBack" type="button" title="Lùi 10 giây" style="display:none;">-10s</button>
-        <button class="tool-btn" id="btnSeekFwd" type="button" title="Tua 10 giây" style="display:none;">+10s</button>
-
-        <div class="audio-progress-wrap" id="audioProgressWrap" title="Thanh tiến trình audio">
-          <div class="audio-progress-bar">
-            <div class="audio-progress-fill" id="audioProgressFill"></div>
+    <!-- Main Viewport -->
+    <div class="main-viewport">
+      <!-- Top Bar -->
+      <header class="topbar">
+        <div class="topbar-inner">
+          <div class="brand-group">
+            <div class="brand-logo h-display">KET <span>/ CUP 1–4</span></div>
+            <span class="pill pill-indigo">ĐỀ GỐC NGUYÊN BẢN</span>
+          </div>
+          <div class="topbar-right">
+            <div class="save-status">
+              <span class="save-dot"></span>
+              <span id="saveStatusText">Tự lưu trên thiết bị</span>
+            </div>
+            <button class="icon-btn mobile-theme-btn" id="btnThemeToggleTop" type="button" title="Đổi giao diện Sáng / Tối" aria-label="Đổi giao diện">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>
+            </button>
           </div>
         </div>
+      </header>
 
-        <span class="audio-time" id="audioTimeText">00:00 / 00:00</span>
-        <span class="audio-lock-tag" id="audioLockTag">🔒 Nghe 1 lần</span>
-      </div>
-    </section>
+      <main class="page-container">
+        <!-- Hero Banner (TrietQuizPOLIQ2027 Textbook Style) -->
+        <section class="hero-banner">
+          <div class="hero-banner-inner">
+            <div>
+              <span class="ribbon-tag">CAMBRIDGE KET · CUP 1–4</span>
+              <h1 class="hero-title h-display">Ôn luyện Listening<br />Từng phần, từng đề.</h1>
+              <p class="hero-subtitle">
+                16 đề thi Paper 2 Listening nguyên bản (400 câu) từ Cambridge KET 1–4.<br />
+                Nghe audio chuẩn 1 lần · Tự chấm điểm thang 5 &amp; xem Test Key gốc.
+              </p>
+            </div>
+            <aside class="quote-card hero-quote-card">
+              <div class="quote-label">GIỮ NGUYÊN BẢN GỐC</div>
+              <p class="quote-text">
+                Đầy đủ Part 1 – Part 5 (25 câu/đề). Tự động lưu bài làm trên thiết bị và mở khóa tua audio sau khi nộp bài.
+              </p>
+            </aside>
+          </div>
+        </section>
 
-    <!-- Inline Result Summary Card (shown after submission) -->
-    <section id="resultSummaryContainer"></section>
+        <!-- 4 Books -->
+        <section class="book-grid listening-book-grid" id="bookGrid" aria-label="Chọn bộ sách KET"></section>
 
-    <!-- Main Content Area -->
-    <section id="mainContent"></section>
-  </main>
+        <!-- Current Book Title & 4 Tests -->
+        <div class="section-header-row">
+          <h2 class="h-title section-heading" id="currentBookHeading">KET – CUP 1</h2>
+          <button class="btn btn-outline btn-sm" id="btnResetTest" type="button">Làm lại đề này</button>
+        </div>
+        <section class="test-grid" id="testGrid" aria-label="Chọn đề thi"></section>
 
-  <footer class="footer">
-    <span id="footerBook">KET · CUP 1–4</span>
-    <span>Nội dung trích xuất nguyên bản từ Cambridge KET 1–4 · Bài làm tự lưu trên thiết bị</span>
-  </footer>
+        <!-- Mode Pills -->
+        <section class="mode-row">
+          <div class="mode-pills" id="modePills">
+            <button class="mode-pill active" data-mode="practice" type="button">Listening</button>
+            <button class="mode-pill" data-mode="answerkey" type="button">Đáp án &amp; Bảng điểm</button>
+            <button class="mode-pill" data-mode="stats" type="button">Thống kê</button>
+          </div>
+        </section>
+
+        <!-- Timer Bar -->
+        <section class="card timer-bar" id="timerBar">
+          <div class="timer-left">
+            <div>
+              <span class="timer-label">THỜI GIAN CÒN LẠI</span>
+              <span class="timer-clock mono is-green" id="timerClock">00:30:00</span>
+            </div>
+            <span class="timer-meta" id="timerMeta">Chưa bắt đầu · 30 phút (bao gồm 8 phút chuyển đáp án)</span>
+          </div>
+          <div class="timer-actions">
+            <button class="btn btn-outline" id="btnTimerToggle" type="button">Bắt đầu làm bài</button>
+            <button class="btn btn-crimson" id="btnFinishTest" type="button">Gửi toàn bộ bài</button>
+          </div>
+        </section>
+
+        <!-- Audio Player Bar -->
+        <section class="card audio-bar" id="audioBar" aria-label="Trình phát Audio">
+          <div class="audio-info">
+            <span class="pill pill-indigo" id="audioBadge">AUDIO GỐC</span>
+            <div>
+              <div class="audio-title" id="audioTitle">KET – CUP 1 · Test 1</div>
+              <div class="audio-sub" id="audioSub">Nghe 1 lần · Không tua khi làm bài</div>
+            </div>
+          </div>
+
+          <audio id="audioPlayer" preload="metadata" style="display:none;"></audio>
+
+          <div class="custom-audio-controls">
+            <button class="btn btn-primary audio-play-btn" id="btnAudioPlay" type="button">▶ Phát Audio</button>
+            <button class="btn btn-outline btn-xs" id="btnSeekBack" type="button" title="Lùi 10 giây" style="display:none;">-10s</button>
+            <button class="btn btn-outline btn-xs" id="btnSeekFwd" type="button" title="Tua 10 giây" style="display:none;">+10s</button>
+
+            <div class="audio-progress-wrap" id="audioProgressWrap" title="Thanh tiến trình audio">
+              <div class="progress-track">
+                <div class="progress-fill audio-progress-fill" id="audioProgressFill"></div>
+              </div>
+            </div>
+
+            <span class="audio-time mono" id="audioTimeText">00:00 / 00:00</span>
+            <span class="pill audio-lock-tag" id="audioLockTag">🔒 Nghe 1 lần</span>
+          </div>
+        </section>
+
+        <!-- Inline Result Summary Card (shown after submission) -->
+        <section id="resultSummaryContainer"></section>
+
+        <!-- Main Content Area -->
+        <section id="mainContent"></section>
+      </main>
+
+      <footer class="footer">
+        <span id="footerBook">KET · CUP 1–4</span>
+        <span>Nội dung trích xuất nguyên bản từ Cambridge KET 1–4 · Bài làm tự lưu trên thiết bị</span>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Mobile Bottom Navigation -->
+  <nav class="nav-bottom" aria-label="Điều hướng di động">
+    <button class="nav-item active" data-nav="practice" type="button">
+      <span class="nav-item-pill">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a9 9 0 0 0-9 9v7c0 1.1.9 2 2 2h4v-8H5v-1a7 7 0 0 1 14 0v1h-4v8h4c1.1 0 2-.9 2-2v-7a9 9 0 0 0-9-9z"/></svg>
+      </span>
+      <span>Ôn luyện</span>
+    </button>
+    <button class="nav-item" data-nav="answerkey" type="button">
+      <span class="nav-item-pill">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M19 3H5c-1.1 0-2 .9-2 2v14a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V5a2 2 0 0 0-2-2zm-9 14-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>
+      </span>
+      <span>Đáp án</span>
+    </button>
+    <button class="nav-item" data-nav="stats" type="button">
+      <span class="nav-item-pill">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M5 9.2h3V19H5V9.2zM10.6 5h2.8v14h-2.8V5zm5.6 8H19v6h-2.8v-6z"/></svg>
+      </span>
+      <span>Thống kê</span>
+    </button>
+  </nav>
 
   <!-- Exam Rules Modal -->
   <div class="modal-backdrop" id="rulesModal" role="dialog" aria-modal="true" aria-label="Quy chế làm bài">
     <div class="modal-content rules-modal-card">
       <div class="modal-head">
         <strong>Quy chế làm bài · Paper 2 Listening</strong>
-        <button class="btn-outline" id="btnCloseRules" type="button">Đóng</button>
+        <button class="btn btn-outline btn-xs" id="btnCloseRules" type="button">Đóng</button>
       </div>
       <div class="rules-modal-body">
         <p class="rules-intro">Vui lòng đọc kỹ quy chế trước khi bắt đầu làm bài:</p>
         <ul class="rules-list">
           <li><strong>Thời gian làm bài:</strong> 30 phút (bao gồm 8 phút chuyển đáp án). Đồng hồ luôn cố định ở trên cùng (xanh lá khi còn trên 5 phút, chuyển đỏ ở 5 phút cuối).</li>
-          <li><strong>Phát audio tự động:</strong> Ngay khi ấn sẵn sàng, file nghe sẽ tự động phát và chỉ nghe <strong>1 lần duy nhất</strong>.</li>
+          <li><strong>Toàn màn hình &amp; Audio tự động:</strong> Khi ấn sẵn sàng, hệ thống tự động vào chế độ toàn màn hình, mở đề và phát audio <strong>1 lần duy nhất</strong>.</li>
           <li><strong>Không tạm dừng / Không tua:</strong> Trong suốt thời gian làm bài, không được tạm dừng, không được tua và không chỉnh tốc độ phát audio.</li>
-          <li><strong>Nộp bài &amp; Xem kết quả:</strong> Sau khi nộp bài, bạn có thể nghe lại và tua audio tự do, xem đáp án chính thức, Test Key gốc và tự chấm bổ sung nếu cần.</li>
+          <li><strong>Nộp bài &amp; Xem kết quả:</strong> Sau khi nộp bài, bạn có thể nghe lại và tua audio tự do, xem biểu đồ tròn thang điểm 5, Test Key gốc và tự chấm bổ sung.</li>
         </ul>
       </div>
       <div class="rules-modal-foot">
-        <button class="btn-outline" id="btnCancelRules" type="button">Quay lại</button>
-        <button class="btn-primary" id="btnConfirmStart" type="button">Sẵn sàng · Bắt đầu làm bài</button>
+        <button class="btn btn-outline" id="btnCancelRules" type="button">Quay lại</button>
+        <button class="btn btn-primary" id="btnConfirmStart" type="button">Sẵn sàng · Bắt đầu làm bài</button>
       </div>
     </div>
   </div>
@@ -151,7 +223,7 @@
     <div class="modal-content">
       <div class="modal-head">
         <strong id="zoomTitle">Hình gốc</strong>
-        <button class="btn-outline" id="btnCloseZoom">Đóng</button>
+        <button class="btn btn-outline btn-xs" id="btnCloseZoom" type="button">Đóng</button>
       </div>
       <div class="modal-body">
         <img id="zoomImg" src="" alt="Hình đề phóng to" />
