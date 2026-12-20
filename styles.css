@@ -41,7 +41,7 @@
   --on-primary-container: #1B4D3E;
   --secondary-container: #FCE8E8;
   --on-secondary-container: #B43C3C;
-  --outline: #C8D6CE;
+  --outline: #E5E3DC;
   --title-red: #1B4D3E;
   --quote-bg: #FAF7EE;
   --quote-text: #181C19;
@@ -1011,7 +1011,7 @@ body[data-theme="dark"] .example-box {
 
 .q-card.is-correct {
   border-color: #2F855A;
-  background: #F8FCF9;
+  background: var(--surface);
 }
 
 .q-card.is-wrong {
@@ -1045,22 +1045,21 @@ body[data-theme="dark"] .q-card.is-wrong {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 26px;
-  height: 26px;
-  padding: 0 7px;
-  border-radius: 8px;
-  background: var(--primary-container);
-  color: var(--primary);
-  font-family: var(--font-mono);
+  min-width: 24px;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: #E8F0EC;
+  color: #1B4D3E;
   font-size: 12px;
   font-weight: 700;
   margin-right: 8px;
 }
 
 .q-img-wrap {
-  margin: 10px 0 14px;
+  margin: 10px 0 12px;
   border: 1px solid var(--outline);
-  border-radius: 12px;
+  border-radius: 8px;
   background: #FFFFFF;
   padding: 8px;
   text-align: center;
