@@ -258,6 +258,7 @@
 
   function updateTimerUI() {
     const clock = document.getElementById("timerClock");
+    const elapsedClock = document.getElementById("timerElapsedClock");
     const floatingBox = document.getElementById("floatingTimer");
     const floatingWrap = floatingBox ? floatingBox.closest(".sticky-timer-wrap") : null;
     const floatingClock = document.getElementById("floatingTimerClock");
@@ -269,9 +270,11 @@
     const displaySeconds = submitted && typeof state.remainingTimes[k] === "number"
       ? state.remainingTimes[k]
       : state.timerSeconds;
+    const elapsedSeconds = Math.max(0, DEFAULT_TIMER_SEC - displaySeconds);
 
     const formatted = formatTime(displaySeconds);
     clock.textContent = formatted;
+    if (elapsedClock) elapsedClock.textContent = formatTime(elapsedSeconds);
     floatingClock.textContent = formatted;
 
     const isRed = displaySeconds <= FIVE_MIN_SEC;
@@ -286,10 +289,7 @@
     }
 
     if (state.timerFinished || submitted) {
-      const usedSec = Math.max(0, DEFAULT_TIMER_SEC - displaySeconds);
-      meta.textContent = submitted
-        ? `Đã nộp bài & chấm điểm · Còn lại ${formatted} (đã làm ${formatTime(usedSec)})`
-        : "Hết thời gian làm bài";
+      meta.textContent = submitted ? "Đã nộp bài & chấm điểm" : "Hết thời gian làm bài";
       btnToggle.disabled = false;
       btnToggle.textContent = submitted ? "Làm lại đề này" : "Đặt lại đồng hồ";
       btnFinish.disabled = submitted;
@@ -389,16 +389,16 @@
     const submitted = isTestSubmitted();
     const alreadyPlayedOnce = Boolean(state.playedAudios[currentAudioSrc]);
 
-    // Seek controls only visible/enabled AFTER submission
-    btnBack.style.display = submitted ? "inline-flex" : "none";
-    btnFwd.style.display = submitted ? "inline-flex" : "none";
-    progressWrap.classList.toggle("seekable", submitted);
+    // Seek controls hidden; after submission audio is stopped & locked
+    btnBack.style.display = "none";
+    btnFwd.style.display = "none";
+    progressWrap.classList.remove("seekable");
 
     if (submitted) {
-      lockTag.textContent = "🔓 Đã mở khóa tua audio";
-      lockTag.classList.add("unlocked");
-      btnPlay.disabled = false;
-      btnPlay.textContent = audioEl.paused ? "▶ Phát Audio" : "⏸ Tạm dừng";
+      lockTag.textContent = "🔒 Đã nộp bài · Không phát audio";
+      lockTag.classList.remove("unlocked");
+      btnPlay.disabled = true;
+      btnPlay.textContent = "Đã nộp bài · Khóa audio";
     } else if (alreadyPlayedOnce) {
       lockTag.textContent = "🔒 Đã nghe 1/1 lần";
       lockTag.classList.remove("unlocked");
@@ -441,7 +441,7 @@
       targetSrc = test.audio.src;
       badge.textContent = "FULL TEST AUDIO";
       title.textContent = `${book.title} · ${test.title}`;
-      sub.textContent = submitted ? "Đã nộp bài · Có thể nghe lại và tua tự do" : "1 file audio · Chỉ nghe 1 lần, không tua khi đang làm bài";
+      sub.textContent = submitted ? "Đã nộp bài · Đã tắt phát audio" : "1 file audio · Chỉ nghe 1 lần, không tua khi đang làm bài";
     } else {
       targetSrc = test.audio.tracks[state.partId] || test.audio.tracks.part1;
       const partIdx = PARTS_META.findIndex(p => p.id === state.partId) + 1;
@@ -449,7 +449,7 @@
       const trackNum = trackMatch ? trackMatch[1] : String(partIdx).padStart(2, "0");
       badge.textContent = `PART ${partIdx} · TRACK ${trackNum}`;
       title.textContent = `${book.title} · ${test.title} · Part ${partIdx}`;
-      sub.textContent = submitted ? "Đã nộp bài · Có thể nghe lại và tua tự do" : "Mỗi Part nghe 1 lần · Không tua khi đang làm bài";
+      sub.textContent = submitted ? "Đã nộp bài · Đã tắt phát audio" : "Mỗi Part nghe 1 lần · Không tua khi đang làm bài";
     }
 
     if (currentAudioSrc !== targetSrc) {
@@ -1221,6 +1221,13 @@
     state.submitted[k] = true;
     state.remainingTimes[k] = state.timerSeconds;
     state.resultTableOpen = true;
+
+    const audioEl = document.getElementById("audioPlayer");
+    if (audioEl) {
+      audioEl.pause();
+      audioEl.currentTime = 0;
+    }
+
     savePersisted();
     renderAll();
     window.scrollTo({ top: 380, behavior: "smooth" });
@@ -1563,7 +1570,8 @@
       });
     }
 
-    document.getElementById("btnResetTest").addEventListener("click", resetCurrentTest);
+    const btnResetTest = document.getElementById("btnResetTest");
+    if (btnResetTest) btnResetTest.addEventListener("click", resetCurrentTest);
 
     document.getElementById("btnTimerToggle").addEventListener("click", toggleTimer);
     document.getElementById("btnFinishTest").addEventListener("click", submitCurrentTest);
@@ -1585,18 +1593,10 @@
     const audioEl = document.getElementById("audioPlayer");
 
     document.getElementById("btnAudioPlay").addEventListener("click", () => {
-      const submitted = isTestSubmitted();
-      if (!submitted) {
-        if (!state.timerRunning || state.playedAudios[currentAudioSrc]) return;
-        if (audioEl.paused) {
-          audioEl.play().catch(() => {});
-        }
-        return;
-      }
+      if (isTestSubmitted()) return;
+      if (!state.timerRunning || state.playedAudios[currentAudioSrc]) return;
       if (audioEl.paused) {
         audioEl.play().catch(() => {});
-      } else {
-        audioEl.pause();
       }
     });
 

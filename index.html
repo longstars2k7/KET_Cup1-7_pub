@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=2.2" />
+  <link rel="stylesheet" href="styles.css?v=2.3" />
 </head>
 <body data-theme="light">
   <!-- Sticky Rounded Timer Strip (visible during active test) -->
@@ -114,7 +114,6 @@
         <!-- Current Book Title & 4 Tests -->
         <div class="section-header-row">
           <h2 class="h-title section-heading" id="currentBookHeading">KET – CUP 1</h2>
-          <button class="btn btn-outline btn-sm" id="btnResetTest" type="button">Làm lại đề này</button>
         </div>
         <section class="test-grid" id="testGrid" aria-label="Chọn đề thi"></section>
 
@@ -133,6 +132,10 @@
             <div>
               <span class="timer-label">THỜI GIAN CÒN LẠI</span>
               <span class="timer-clock mono is-green" id="timerClock">00:30:00</span>
+            </div>
+            <div class="timer-elapsed-box">
+              <span class="timer-label">THỜI GIAN ĐÃ LÀM</span>
+              <span class="timer-clock mono is-gold" id="timerElapsedClock">00:00:00</span>
             </div>
             <span class="timer-meta" id="timerMeta">Chưa bắt đầu · 30 phút (bao gồm 8 phút chuyển đáp án)</span>
           </div>
@@ -242,7 +245,7 @@
     </div>
   </div>
 
-  <script src="data/listening_data.js?v=2.2"></script>
-  <script src="app.js?v=2.2"></script>
+  <script src="data/listening_data.js?v=2.3"></script>
+  <script src="app.js?v=2.3"></script>
 </body>
 </html>

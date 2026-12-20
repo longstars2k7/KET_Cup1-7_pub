@@ -798,6 +798,19 @@ body[data-theme="dark"] .test-card.active .test-card-sub {
   font-weight: 800;
 }
 
+.timer-clock.is-gold {
+  color: #D99B00;
+}
+
+body[data-theme="dark"] .timer-clock.is-gold {
+  color: #F5C451;
+}
+
+.timer-elapsed-box {
+  padding-left: 14px;
+  border-left: 1px solid var(--outline);
+}
+
 .timer-meta {
   font-size: 12.5px;
   color: var(--on-surface-muted);
