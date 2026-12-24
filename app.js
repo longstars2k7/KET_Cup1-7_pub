@@ -3,7 +3,7 @@
   const STORAGE_KEY = "ket_listening_state_v2";
   const SESSION_KEY = "ket_listening_session_v1";
   const USER_PREFIX = "ket_listening_user_";
-  const PHP_SYNC_API_URL = "https://atusss.id.vn/triet2/api.php";
+  const FIXED_USERS = ["pnl", "nthn", "dhn", "ntd", "phh", "vmp", "nbd", "btt", "vntd"];
   const DEFAULT_TIMER_SEC = 1800; // 30 minutes
   const FIVE_MIN_SEC = 300;
 
@@ -48,8 +48,6 @@
   let timerInterval = null;
   let currentAudioSrc = "";
   let lastValidAudioTime = 0;
-  let cloudSyncTimer = null;
-  let authTab = "login"; // login | register
   let pendingAvatarUrl = "";
 
   function testKey(bookId = state.bookId, testId = state.testId) {
@@ -58,24 +56,6 @@
 
   function sanitizeUsername(raw) {
     return String(raw || "").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "");
-  }
-
-  function cloudSyncCode(username) {
-    return `ket_${sanitizeUsername(username)}`;
-  }
-
-  async function hashPassword(username, password) {
-    const input = `${sanitizeUsername(username)}:${String(password || "")}`;
-    if (window.crypto && window.crypto.subtle && typeof TextEncoder !== "undefined") {
-      const buf = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
-      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
-    }
-    let h = 2166136261;
-    for (let i = 0; i < input.length; i++) {
-      h ^= input.charCodeAt(i);
-      h = Math.imul(h, 16777619);
-    }
-    return `fnv_${(h >>> 0).toString(16)}`;
   }
 
   function buildPersistPayload() {
@@ -140,65 +120,19 @@
   function loadPersisted() {
     try {
       const sessionUser = sanitizeUsername(localStorage.getItem(SESSION_KEY) || "");
-      const key = sessionUser ? `${USER_PREFIX}${sessionUser}` : STORAGE_KEY;
-      const raw = localStorage.getItem(key);
-      if (!raw) return;
-      const saved = JSON.parse(raw);
-      applyLoadedPayload(saved);
+      if (!sessionUser || !FIXED_USERS.includes(sessionUser)) return;
+      const raw = localStorage.getItem(`${USER_PREFIX}${sessionUser}`);
+      if (raw) {
+        applyLoadedPayload(JSON.parse(raw));
+      } else {
+        state.auth = { username: sessionUser, fullName: sessionUser.toUpperCase(), avatarDataUrl: "", passwordHash: "" };
+      }
     } catch (e) {
       // ignore storage errors
     }
   }
 
-  async function syncToCloud(immediate = false) {
-    if (!state.auth.username) return;
-    const doPush = async () => {
-      try {
-        const el = document.getElementById("saveStatusText");
-        if (el) el.textContent = "Đang đồng bộ...";
-        const payload = buildPersistPayload();
-        const res = await fetch(`${PHP_SYNC_API_URL}?action=save`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            sync_code: cloudSyncCode(state.auth.username),
-            full_name: state.auth.fullName || state.auth.username,
-            payload
-          }),
-          keepalive: true
-        });
-        if (res.ok && el) {
-          el.textContent = "Đã đồng bộ mọi thiết bị";
-          setTimeout(() => { el.textContent = "Tự lưu & đồng bộ"; }, 1500);
-        }
-      } catch (e) {
-        const el = document.getElementById("saveStatusText");
-        if (el) el.textContent = "Đã lưu trên thiết bị";
-      }
-    };
-
-    if (immediate) {
-      clearTimeout(cloudSyncTimer);
-      await doPush();
-    } else {
-      clearTimeout(cloudSyncTimer);
-      cloudSyncTimer = setTimeout(doPush, 550);
-    }
-  }
-
-  async function pullFromCloud(username) {
-    const code = cloudSyncCode(username);
-    const res = await fetch(`${PHP_SYNC_API_URL}?action=load&sync_code=${encodeURIComponent(code)}`, {
-      cache: "no-store"
-    });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error("Không thể kết nối máy chủ đồng bộ.");
-    const data = await res.json();
-    if (!data || !data.ok || !data.payload) return null;
-    return data.payload;
-  }
-
-  function savePersisted(immediateSync = false) {
+  function savePersisted() {
     try {
       state.updatedAt = Date.now();
       const payload = buildPersistPayload();
@@ -209,9 +143,8 @@
       const el = document.getElementById("saveStatusText");
       if (el) {
         el.textContent = "Đã lưu trên thiết bị";
-        setTimeout(() => { el.textContent = state.auth.username ? "Tự lưu & đồng bộ" : "Tự lưu trên thiết bị"; }, 1200);
+        setTimeout(() => { el.textContent = "Tự lưu trên thiết bị"; }, 1200);
       }
-      syncToCloud(immediateSync);
     } catch (e) {
       // ignore quota errors
     }
@@ -1916,7 +1849,7 @@
           <div class="ribbon-tag">PAPER 2 · LISTENING</div>
           <h1 class="splash-title">Cambridge KET · CUP 1–4</h1>
           <p class="splash-sub">
-            Hệ thống ôn luyện 16 đề Listening nguyên bản · Tự động lưu và đồng bộ tiến trình làm bài giữa các thiết bị
+            Hệ thống ôn luyện 16 đề Listening nguyên bản · Tự động lưu tiến trình làm bài theo tài khoản
           </p>
           <div class="splash-progress-track"><div class="splash-progress-fill"></div></div>
           <div style="font-weight:700;font-size:13px;color:var(--primary);">Đang mở website...</div>
@@ -1927,75 +1860,53 @@
 
   function renderAuthScreen(errorMsg = "") {
     setAppShellVisible(false);
-    const isReg = authTab === "register";
     document.getElementById("authGateRoot").innerHTML = `
       <div class="textbook-screen">
         ${textbookWavesSvg()}
         <div class="onboarding-wrap">
-          <div class="ribbon-tag">TÀI KHOẢN • ĐỒNG BỘ TIẾN TRÌNH</div>
+          <div class="ribbon-tag">ĐĂNG NHẬP TÀI KHOẢN</div>
           <h1 class="h-display" style="font-size:28px;color:var(--title-red);text-align:center;margin:4px 0;">Cambridge KET · CUP 1–4</h1>
           <p style="margin:0;color:var(--on-surface-muted);font-size:14px;text-align:center;">
-            Đăng nhập hoặc tự tạo tài khoản để lưu và tiếp tục bài làm trên mọi thiết bị
+            Đăng nhập bằng tài khoản được cấp để lưu và tiếp tục tiến trình ôn luyện của bạn
           </p>
 
           <form class="onboarding-card" id="authForm" novalidate>
-            <div class="auth-tabs">
-              <button type="button" class="auth-tab ${!isReg ? "active" : ""}" data-auth-tab="login">Đăng nhập</button>
-              <button type="button" class="auth-tab ${isReg ? "active" : ""}" data-auth-tab="register">Tạo tài khoản mới</button>
+            <div class="avatar-picker-wrap" id="authAvatarBtn" title="Chạm vào hình tròn để chọn ảnh đại diện">
+              <div id="authAvatarPreview">${renderAvatarHtml(pendingAvatarUrl, "K", 88)}</div>
+              <div class="avatar-cam-badge">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M9 2 7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15a5 5 0 1 1 0-10 5 5 0 0 1 0 10z"/></svg>
+              </div>
             </div>
-
-            ${isReg ? `
-              <div class="avatar-picker-wrap" id="authAvatarBtn" title="Chạm vào hình tròn để chọn ảnh đại diện">
-                <div id="authAvatarPreview">${renderAvatarHtml(pendingAvatarUrl, "K", 88)}</div>
-                <div class="avatar-cam-badge">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M9 2 7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15a5 5 0 1 1 0-10 5 5 0 0 1 0 10z"/></svg>
-                </div>
-              </div>
-              <div style="font-size:12px;color:var(--on-surface-muted);text-align:center;">
-                Chạm vào hình tròn để thêm ảnh đại diện (tùy chọn)
-              </div>
-            ` : ""}
+            <div style="font-size:12px;color:var(--on-surface-muted);text-align:center;">
+              Chạm vào hình tròn để thêm ảnh đại diện (tùy chọn)
+            </div>
 
             ${errorMsg ? `<div class="auth-error-box">${escapeHtml(errorMsg)}</div>` : ""}
 
             <div class="field-group">
               <label class="field-label" for="authUsername">Tên đăng nhập *</label>
-              <input id="authUsername" class="input-box" type="text" autocomplete="username" placeholder="VD: longstars2k7 (chữ, số, _ hoặc -)" />
+              <input id="authUsername" class="input-box" type="text" autocomplete="username" placeholder="Nhập tên tài khoản được cấp" />
             </div>
 
             <div class="field-group">
               <label class="field-label" for="authPassword">Mật khẩu *</label>
-              <input id="authPassword" class="input-box" type="password" autocomplete="${isReg ? "new-password" : "current-password"}" placeholder="Nhập mật khẩu (tối thiểu 4 ký tự)" />
+              <input id="authPassword" class="input-box" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu" />
             </div>
 
-            ${isReg ? `
-              <div class="field-group">
-                <label class="field-label" for="authFullName">Họ và tên hiển thị</label>
-                <input id="authFullName" class="input-box" type="text" placeholder="VD: Nguyễn Văn A" />
-              </div>
-            ` : ""}
-
             <button type="submit" id="btnAuthSubmit" class="btn btn-primary" style="width:100%;height:50px;font-size:15px;">
-              ${isReg ? "Tạo tài khoản &amp; Truy cập website →" : "Đăng nhập &amp; Truy cập website →"}
+              Đăng nhập &amp; Truy cập website →
             </button>
 
             <div class="local-privacy-note">
               <span style="color:var(--primary);display:inline-flex;flex-shrink:0;margin-top:2px;">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zM9 6c0-1.66 1.34-3 3-3s3 1.34 3 3v2H9V6z"/></svg>
               </span>
-              <span>Tiến trình làm bài (câu đang làm, đáp án, điểm số) được tự động lưu và đồng bộ theo tài khoản giữa điện thoại và máy tính.</span>
+              <span>Chỉ hỗ trợ các tài khoản cố định đã được cấp. Tiến trình làm bài của từng tài khoản được lưu riêng trên trình duyệt để tự động tiếp tục cho các lần truy cập sau.</span>
             </div>
           </form>
         </div>
       </div>
     `;
-
-    document.querySelectorAll(".auth-tab[data-auth-tab]").forEach(tab => {
-      tab.addEventListener("click", () => {
-        authTab = tab.dataset.authTab;
-        renderAuthScreen("");
-      });
-    });
 
     const avatarBtn = document.getElementById("authAvatarBtn");
     if (avatarBtn) {
@@ -2008,88 +1919,58 @@
     document.getElementById("authForm").addEventListener("submit", handleAuthSubmit);
   }
 
-  async function handleAuthSubmit(e) {
+  function handleAuthSubmit(e) {
     e.preventDefault();
     const rawUser = document.getElementById("authUsername").value;
     const username = sanitizeUsername(rawUser);
     const password = document.getElementById("authPassword").value;
-    const fullNameEl = document.getElementById("authFullName");
-    const fullName = fullNameEl ? fullNameEl.value.trim() : "";
 
-    if (username.length < 3 || username.length > 40) {
-      renderAuthScreen("Tên đăng nhập phải từ 3–40 ký tự (chỉ gồm chữ không dấu, số, _ hoặc -).");
-      return;
-    }
-    if (!password || password.length < 4) {
-      renderAuthScreen("Mật khẩu phải có ít nhất 4 ký tự.");
+    if (!FIXED_USERS.includes(username)) {
+      renderAuthScreen("Tài khoản không hợp lệ hoặc chưa được cấp quyền truy cập.");
       return;
     }
 
-    const submitBtn = document.getElementById("btnAuthSubmit");
-    if (submitBtn) {
-      submitBtn.disabled = true;
-      submitBtn.textContent = authTab === "register" ? "Đang tạo tài khoản..." : "Đang đăng nhập & đồng bộ...";
+    const expectedPassword = `${username}@2026`;
+    if (password !== expectedPassword) {
+      renderAuthScreen("Mật khẩu không chính xác. Vui lòng thử lại.");
+      return;
     }
 
-    try {
-      const pwHash = await hashPassword(username, password);
-      const localKey = `${USER_PREFIX}${username}`;
-      const localRaw = localStorage.getItem(localKey);
-      const localSaved = localRaw ? JSON.parse(localRaw) : null;
-
-      let cloudSaved = null;
+    const localKey = `${USER_PREFIX}${username}`;
+    const localRaw = localStorage.getItem(localKey);
+    if (localRaw) {
       try {
-        cloudSaved = await pullFromCloud(username);
+        applyLoadedPayload(JSON.parse(localRaw));
       } catch (err) {
-        // fallback to local if offline
+        // ignore parse errors
       }
-
-      if (authTab === "register") {
-        if (cloudSaved || (localSaved && localSaved.auth && localSaved.auth.passwordHash)) {
-          renderAuthScreen("Tên đăng nhập này đã tồn tại. Vui lòng chuyển sang tab Đăng nhập.");
-          return;
-        }
-        state.auth = {
-          username,
-          fullName: fullName || username,
-          avatarDataUrl: pendingAvatarUrl || "",
-          passwordHash: pwHash
-        };
-        state.bookId = "ket1";
-        state.testId = "t1";
-        state.partId = "part1";
-        state.lastQuestion = null;
-        state.inProgress = false;
-        state.answers = {};
-        state.flagged = {};
-        state.manualCorrect = {};
-        state.submitted = {};
-        state.remainingTimes = {};
-        state.playedAudios = {};
-        resetTimer();
-        savePersisted(true);
-      } else {
-        // Login: pick newest between cloudSaved and localSaved
-        const candidates = [cloudSaved, localSaved].filter(c => c && c.auth && c.auth.passwordHash);
-        if (candidates.length === 0) {
-          renderAuthScreen("Tài khoản chưa tồn tại. Vui lòng chọn 'Tạo tài khoản mới'.");
-          return;
-        }
-        candidates.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-        const newest = candidates[0];
-        if (newest.auth.passwordHash !== pwHash) {
-          renderAuthScreen("Mật khẩu không chính xác. Vui lòng thử lại.");
-          return;
-        }
-        applyLoadedPayload(newest);
-        localStorage.setItem(SESSION_KEY, username);
-        localStorage.setItem(localKey, JSON.stringify(buildPersistPayload()));
+      if (pendingAvatarUrl) {
+        state.auth.avatarDataUrl = pendingAvatarUrl;
       }
-
-      enterMainApp();
-    } catch (err) {
-      renderAuthScreen("Có lỗi xảy ra khi đăng nhập. Vui lòng thử lại.");
+    } else {
+      state.bookId = "ket1";
+      state.testId = "t1";
+      state.partId = "part1";
+      state.lastQuestion = null;
+      state.inProgress = false;
+      state.answers = {};
+      state.flagged = {};
+      state.manualCorrect = {};
+      state.submitted = {};
+      state.remainingTimes = {};
+      state.playedAudios = {};
+      resetTimer();
     }
+
+    state.auth = {
+      username,
+      fullName: username.toUpperCase(),
+      avatarDataUrl: pendingAvatarUrl || (state.auth && state.auth.avatarDataUrl) || "",
+      passwordHash: ""
+    };
+
+    savePersisted();
+    enterMainApp();
   }
 
   function logoutUser() {
@@ -2100,7 +1981,6 @@
     localStorage.removeItem(SESSION_KEY);
     state.auth = { username: "", fullName: "", avatarDataUrl: "", passwordHash: "" };
     pendingAvatarUrl = "";
-    authTab = "login";
     renderAuthScreen("");
   }
 
@@ -2123,23 +2003,9 @@
     initGlobalEvents();
     renderSplashScreen();
 
-    const delay = new Promise(resolve => setTimeout(resolve, 1100));
-    let cloudSyncPromise = Promise.resolve();
+    await new Promise(resolve => setTimeout(resolve, 1100));
 
-    if (state.auth.username) {
-      cloudSyncPromise = pullFromCloud(state.auth.username)
-        .then(cloudSaved => {
-          if (cloudSaved && (cloudSaved.updatedAt || 0) > (state.updatedAt || 0)) {
-            applyLoadedPayload(cloudSaved);
-            localStorage.setItem(getActiveStorageKey(), JSON.stringify(buildPersistPayload()));
-          }
-        })
-        .catch(() => {});
-    }
-
-    await Promise.all([delay, cloudSyncPromise]);
-
-    if (state.auth.username) {
+    if (state.auth.username && FIXED_USERS.includes(state.auth.username)) {
       enterMainApp();
     } else {
       renderAuthScreen("");
