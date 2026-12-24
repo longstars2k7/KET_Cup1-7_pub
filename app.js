@@ -3003,6 +3003,7 @@
   // =========================================================================
   const chatSessionStartTs = Date.now();
   const lastReadRoomTs = {};
+  let lastRenderedPeerHtml = "";
 
   function playNotificationSound() {
     try {
@@ -3208,7 +3209,7 @@
       const peers = ALL_VALID_USERS
         .filter(u => u !== me)
         .sort((a, b) => (a === ADMIN_USER ? -1 : b === ADMIN_USER ? 1 : 0));
-      body.innerHTML = `
+      const peerListHtml = `
         <div class="chat-peer-list">
           ${peers.map(u => {
             const isAdm = u === ADMIN_USER;
@@ -3249,15 +3250,28 @@
           }).join("")}
         </div>
       `;
+      const prevList = body.querySelector(".chat-peer-list");
+      if (prevList && peerListHtml === lastRenderedPeerHtml) {
+        return;
+      }
+      const prevScroll = prevList ? prevList.scrollTop : 0;
+      body.innerHTML = peerListHtml;
+      lastRenderedPeerHtml = peerListHtml;
+      const nextList = body.querySelector(".chat-peer-list");
+      if (nextList && prevScroll > 0) {
+        nextList.scrollTop = prevScroll;
+      }
       body.querySelectorAll("[data-chat-peer]").forEach(btn => {
         btn.addEventListener("click", () => {
           chatPeer = btn.dataset.chatPeer;
+          lastRenderedPeerHtml = "";
           lastRenderedThreadSig = "";
           renderChatDrawer();
         });
       });
       return;
     }
+    lastRenderedPeerHtml = "";
 
     // Active 1-on-1 conversation
     const peerLabel = chatPeer === ADMIN_USER ? "Quản trị viên (longpn)" : chatPeer;
