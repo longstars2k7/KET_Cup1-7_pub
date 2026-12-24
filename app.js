@@ -4,10 +4,11 @@
   const SESSION_KEY = "ket_listening_session_v1";
   const USER_PREFIX = "ket_listening_user_";
   const FIREBASE_DB_URL = "https://ketcup1-7-default-rtdb.asia-southeast1.firebasedatabase.app";
-  const FIXED_USERS = ["pnl", "nthn", "dhn", "ntd", "phh", "vmp", "nbd", "btt", "vntd"];
+  const FIXED_USERS = ["pnl", "nthn", "dhn", "ntd", "phh", "vmp", "nbd", "btt", "vntd", "demo"];
   const ADMIN_USER = "admin";
   const ADMIN_PASS = "Admin@20267890";
   const ALL_VALID_USERS = [...FIXED_USERS, ADMIN_USER];
+  const ADMIN_CONFIG_KEY = "ket_listening_admin_config_v1";
   const DEFAULT_TIMER_SEC = 1800; // 30 minutes
   const FIVE_MIN_SEC = 300;
 
@@ -52,9 +53,11 @@
   let timerInterval = null;
   let currentAudioSrc = "";
   let lastValidAudioTime = 0;
-  let pendingAvatarUrl = "";
   let adminSelectedUser = FIXED_USERS[0];
   let firebaseSyncTimer = null;
+  let adminPollInterval = null;
+  let configPollInterval = null;
+  let adminConfig = { siteLocked: false, lockedUsers: {} };
 
   function testKey(bookId = state.bookId, testId = state.testId) {
     return `${bookId}_${testId}`;
@@ -176,6 +179,60 @@
     try {
       await fetch(`${base}/ket_users/${encodeURIComponent(sanitizeUsername(username))}.json`, {
         method: "DELETE"
+      });
+    } catch (e) { /* ignore */ }
+  }
+
+  function loadLocalAdminConfig() {
+    try {
+      const raw = localStorage.getItem(ADMIN_CONFIG_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") {
+          adminConfig = {
+            siteLocked: Boolean(parsed.siteLocked),
+            lockedUsers: parsed.lockedUsers && typeof parsed.lockedUsers === "object" ? parsed.lockedUsers : {}
+          };
+        }
+      }
+    } catch (e) { /* ignore */ }
+    return adminConfig;
+  }
+
+  async function pullAdminConfigFromFirebase() {
+    loadLocalAdminConfig();
+    const base = getFirebaseBaseUrl();
+    if (!base) return adminConfig;
+    try {
+      const res = await fetch(`${base}/ket_users/_admin_config.json`, { cache: "no-store" });
+      if (!res.ok) return adminConfig;
+      const data = await res.json();
+      if (data && typeof data === "object") {
+        adminConfig = {
+          siteLocked: Boolean(data.siteLocked),
+          lockedUsers: data.lockedUsers && typeof data.lockedUsers === "object" ? data.lockedUsers : {}
+        };
+        localStorage.setItem(ADMIN_CONFIG_KEY, JSON.stringify(adminConfig));
+      }
+    } catch (e) { /* ignore */ }
+    return adminConfig;
+  }
+
+  async function saveAdminConfig(nextCfg) {
+    adminConfig = {
+      siteLocked: Boolean(nextCfg.siteLocked),
+      lockedUsers: nextCfg.lockedUsers && typeof nextCfg.lockedUsers === "object" ? nextCfg.lockedUsers : {}
+    };
+    try {
+      localStorage.setItem(ADMIN_CONFIG_KEY, JSON.stringify(adminConfig));
+    } catch (e) { /* ignore */ }
+    const base = getFirebaseBaseUrl();
+    if (!base) return;
+    try {
+      await fetch(`${base}/ket_users/_admin_config.json`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(adminConfig)
       });
     } catch (e) { /* ignore */ }
   }
@@ -1757,11 +1814,44 @@
     };
   }
 
-  async function renderAdminView() {
+  function stopAdminAutoRefresh() {
+    if (adminPollInterval) {
+      clearInterval(adminPollInterval);
+      adminPollInterval = null;
+    }
+  }
+
+  function startAdminAutoRefresh() {
+    stopAdminAutoRefresh();
+    adminPollInterval = setInterval(() => {
+      if (state.mode === "admin" && state.auth.username === ADMIN_USER) {
+        renderAdminView(true);
+      } else {
+        stopAdminAutoRefresh();
+      }
+    }, 4000);
+  }
+
+  async function renderAdminView(isAutoTick = false) {
     if (state.auth.username !== ADMIN_USER) return;
 
     const fbConfigured = Boolean(getFirebaseBaseUrl());
     const cloudAll = fbConfigured ? await pullAllUsersFromFirebase() : null;
+    if (cloudAll && cloudAll._admin_config && typeof cloudAll._admin_config === "object") {
+      adminConfig = {
+        siteLocked: Boolean(cloudAll._admin_config.siteLocked),
+        lockedUsers: cloudAll._admin_config.lockedUsers && typeof cloudAll._admin_config.lockedUsers === "object"
+          ? cloudAll._admin_config.lockedUsers
+          : {}
+      };
+      try {
+        localStorage.setItem(ADMIN_CONFIG_KEY, JSON.stringify(adminConfig));
+      } catch (e) { /* ignore */ }
+    } else {
+      loadLocalAdminConfig();
+    }
+
+    if (state.mode !== "admin" || state.auth.username !== ADMIN_USER) return;
 
     const studentRows = FIXED_USERS.map(uname => {
       let localRec = null;
@@ -1774,7 +1864,8 @@
       if (cloudRec && (!localRec || (cloudRec.updatedAt || 0) >= (localRec.updatedAt || 0))) {
         rec = cloudRec;
       }
-      return { username: uname, rec, stats: computeRecordStats(rec) };
+      const isLocked = Boolean(adminConfig.lockedUsers && adminConfig.lockedUsers[uname]);
+      return { username: uname, rec, isLocked, stats: computeRecordStats(rec) };
     });
 
     const activeCount = studentRows.filter(s => s.stats.exists).length;
@@ -1785,18 +1876,29 @@
       : "0";
 
     const selected = studentRows.find(s => s.username === adminSelectedUser) || studentRows[0];
+    const now = new Date();
+    const pad = n => String(n).padStart(2, "0");
+    const refreshTimeStr = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
 
-    const tableRowsHtml = studentRows.map(({ username, stats }) => `
+    const tableRowsHtml = studentRows.map(({ username, isLocked, stats }) => `
       <tr>
-        <td><strong>${escapeHtml(username)}</strong></td>
+        <td>
+          <strong>${escapeHtml(username)}</strong>
+          ${isLocked ? `<span class="status-badge locked" style="margin-left:6px;">🔒 Đã khóa</span>` : ""}
+        </td>
         <td><span class="status-badge ${stats.statusType}">${escapeHtml(stats.statusText)}</span></td>
         <td><strong>${stats.submittedCount}/16 đề</strong> (${stats.totalAnswered} câu)</td>
         <td><strong>${stats.submittedCount > 0 ? `${stats.avgScore5}/5` : "—"}</strong></td>
         <td style="font-size:12px;color:var(--on-surface-muted);">${escapeHtml(formatDateTime(stats.updatedAt))}</td>
         <td>
-          <button type="button" class="btn btn-outline btn-xs" data-admin-select="${escapeHtml(username)}">
-            ${username === selected.username ? "Đang xem" : "Xem chi tiết"}
-          </button>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-outline btn-xs" data-admin-select="${escapeHtml(username)}">
+              ${username === selected.username ? "Đang xem" : "Xem chi tiết"}
+            </button>
+            <button type="button" class="btn btn-outline btn-xs ${isLocked ? "btn-unlock-acc" : "btn-lock-acc"}" data-admin-lock="${escapeHtml(username)}">
+              ${isLocked ? "🔓 Mở khóa" : "🔒 Khóa"}
+            </button>
+          </div>
         </td>
       </tr>
     `).join("");
@@ -1819,12 +1921,23 @@
             <h2 class="section-heading" style="margin:0 0 4px;">Bảng điều khiển Quản trị (Admin)</h2>
             <p style="margin:0;font-size:13px;color:var(--on-surface-muted);">
               ${fbConfigured
-                ? "Đang đồng bộ trực tiếp từ Firebase Realtime Database cho toàn bộ 9 tài khoản."
-                : "Chưa cấu hình FIREBASE_DB_URL trong app.js — hiện đang hiển thị dữ liệu cục bộ trên trình duyệt này."}
+                ? `Đang tự động cập nhật liên tục từ Firebase (${FIXED_USERS.length} tài khoản) · Lần cuối: <strong>${refreshTimeStr}</strong>`
+                : `Chế độ cục bộ · Lần cuối: <strong>${refreshTimeStr}</strong>`}
             </p>
           </div>
-          <button class="btn btn-outline btn-sm" id="btnAdminRefresh" type="button">↻ Làm mới dữ liệu</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <button class="btn btn-sm ${adminConfig.siteLocked ? "btn-primary" : "btn-crimson"}" id="btnToggleSiteLock" type="button">
+              ${adminConfig.siteLocked ? "🔓 Mở khóa trang web" : "🔒 Khóa trang web"}
+            </button>
+            <button class="btn btn-outline btn-sm" id="btnAdminRefresh" type="button">↻ Làm mới ngay</button>
+          </div>
         </div>
+
+        ${adminConfig.siteLocked ? `
+          <div class="auth-error-box" style="margin-top:12px;">
+            🔒 <strong>Trang web đang ở trạng thái KHÓA.</strong> Tất cả tài khoản học viên tạm thời không thể truy cập hoặc làm bài cho đến khi bạn bấm <strong>Mở khóa trang web</strong>.
+          </div>
+        ` : ""}
 
         <div class="admin-summary-grid">
           <div class="stat-chip">
@@ -1854,7 +1967,7 @@
                 <th>Tiến trình</th>
                 <th>Điểm TB (thang 5)</th>
                 <th>Cập nhật gần nhất</th>
-                <th>Chi tiết</th>
+                <th>Thao tác</th>
               </tr>
             </thead>
             <tbody>${tableRowsHtml}</tbody>
@@ -1890,11 +2003,31 @@
       </div>
     `;
 
-    document.getElementById("btnAdminRefresh").addEventListener("click", renderAdminView);
+    document.getElementById("btnAdminRefresh").addEventListener("click", () => renderAdminView(false));
+    document.getElementById("btnToggleSiteLock").addEventListener("click", async () => {
+      await saveAdminConfig({
+        siteLocked: !adminConfig.siteLocked,
+        lockedUsers: adminConfig.lockedUsers
+      });
+      renderAdminView(false);
+    });
     document.querySelectorAll("[data-admin-select]").forEach(btn => {
       btn.addEventListener("click", () => {
         adminSelectedUser = btn.dataset.adminSelect;
-        renderAdminView();
+        renderAdminView(false);
+      });
+    });
+    document.querySelectorAll("[data-admin-lock]").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const u = btn.dataset.adminLock;
+        const nextLocked = { ...(adminConfig.lockedUsers || {}) };
+        if (nextLocked[u]) delete nextLocked[u];
+        else nextLocked[u] = true;
+        await saveAdminConfig({
+          siteLocked: adminConfig.siteLocked,
+          lockedUsers: nextLocked
+        });
+        renderAdminView(false);
       });
     });
     const resetUserBtn = document.getElementById("btnAdminResetUser");
@@ -1902,23 +2035,30 @@
       resetUserBtn.addEventListener("click", async () => {
         localStorage.removeItem(`${USER_PREFIX}${selected.username}`);
         await deleteUserFromFirebase(selected.username);
-        renderAdminView();
+        renderAdminView(false);
       });
+    }
+
+    if (!isAutoTick) {
+      startAdminAutoRefresh();
     }
   }
 
   function renderMainContent() {
     renderResultSummaryCard();
     if (state.mode === "admin" && state.auth.username === ADMIN_USER) {
-      renderAdminView();
-    } else if (state.mode === "answerkey" && isTestSubmitted()) {
-      renderAnswerKeyView();
-    } else if (state.mode === "stats") {
-      renderStatsView();
-    } else if (!isExamStarted()) {
-      renderPreExamGate();
+      renderAdminView(false);
     } else {
-      renderPracticeWorkspace();
+      stopAdminAutoRefresh();
+      if (state.mode === "answerkey" && isTestSubmitted()) {
+        renderAnswerKeyView();
+      } else if (state.mode === "stats") {
+        renderStatsView();
+      } else if (!isExamStarted()) {
+        renderPreExamGate();
+      } else {
+        renderPracticeWorkspace();
+      }
     }
   }
 
@@ -2208,16 +2348,6 @@
           </p>
 
           <form class="onboarding-card" id="authForm" novalidate>
-            <div class="avatar-picker-wrap" id="authAvatarBtn" title="Chạm vào hình tròn để chọn ảnh đại diện">
-              <div id="authAvatarPreview">${renderAvatarHtml(pendingAvatarUrl, "K", 88)}</div>
-              <div class="avatar-cam-badge">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M9 2 7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15a5 5 0 1 1 0-10 5 5 0 0 1 0 10z"/></svg>
-              </div>
-            </div>
-            <div style="font-size:12px;color:var(--on-surface-muted);text-align:center;">
-              Chạm vào hình tròn để thêm ảnh đại diện (tùy chọn)
-            </div>
-
             ${errorMsg ? `<div class="auth-error-box">${escapeHtml(errorMsg)}</div>` : ""}
 
             <div class="field-group">
@@ -2238,22 +2368,82 @@
               <span style="color:var(--primary);display:inline-flex;flex-shrink:0;margin-top:2px;">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zM9 6c0-1.66 1.34-3 3-3s3 1.34 3 3v2H9V6z"/></svg>
               </span>
-              <span>Chỉ hỗ trợ các tài khoản cố định đã được cấp. Tiến trình làm bài của từng tài khoản được lưu riêng trên trình duyệt để tự động tiếp tục cho các lần truy cập sau.</span>
+              <span>Chỉ hỗ trợ các tài khoản cố định đã được cấp. Tiến trình làm bài của bạn được tự động đồng bộ giữa các thiết bị.</span>
             </div>
           </form>
         </div>
       </div>
     `;
 
-    const avatarBtn = document.getElementById("authAvatarBtn");
-    if (avatarBtn) {
-      avatarBtn.addEventListener("click", () => {
-        const inp = document.getElementById("avatarFileInput");
-        if (inp) inp.click();
-      });
-    }
-
     document.getElementById("authForm").addEventListener("submit", handleAuthSubmit);
+  }
+
+  function isUserBlockedByAdmin(username) {
+    if (!username || username === ADMIN_USER) return null;
+    if (adminConfig.siteLocked) return "site";
+    if (adminConfig.lockedUsers && adminConfig.lockedUsers[username]) return "account";
+    return null;
+  }
+
+  function renderLockedScreen(reason) {
+    clearInterval(timerInterval);
+    state.timerRunning = false;
+    const audioEl = document.getElementById("audioPlayer");
+    if (audioEl) audioEl.pause();
+
+    setAppShellVisible(false);
+    const isSite = reason === "site";
+    document.getElementById("authGateRoot").innerHTML = `
+      <div class="textbook-screen">
+        ${textbookWavesSvg()}
+        <div class="onboarding-wrap">
+          <div class="ribbon-tag">${isSite ? "BẢO TRÌ / TẠM KHÓA" : "TÀI KHOẢN BỊ KHÓA"}</div>
+          <div class="onboarding-card" style="text-align:center;">
+            <div style="width:64px;height:64px;border-radius:50%;background:#FEF2F2;color:#B43C3C;display:flex;align-items:center;justify-content:center;">
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zM9 6c0-1.66 1.34-3 3-3s3 1.34 3 3v2H9V6z"/></svg>
+            </div>
+            <h2 class="h-display" style="font-size:22px;color:#B43C3C;margin:0;">
+              ${isSite ? "Trang web đang tạm khóa" : "Tài khoản của bạn đang bị khóa"}
+            </h2>
+            <p style="margin:0;font-size:14px;color:var(--on-surface-muted);line-height:1.6;">
+              ${isSite
+                ? "Quản trị viên đã tạm khóa trang web. Vui lòng quay lại sau khi trang web được mở khóa."
+                : `Tài khoản <strong>${escapeHtml(state.auth.username)}</strong> hiện đã bị Quản trị viên tạm khóa. Vui lòng liên hệ Quản trị viên để được mở khóa.`}
+            </p>
+            <div style="display:flex;gap:10px;width:100%;flex-wrap:wrap;">
+              <button type="button" class="btn btn-primary" id="btnRetryLockCheck" style="flex:1;">↻ Kiểm tra lại</button>
+              <button type="button" class="btn btn-outline" id="btnLockLogout" style="flex:1;">Đăng xuất</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("btnRetryLockCheck").addEventListener("click", async () => {
+      await pullAdminConfigFromFirebase();
+      const blocked = isUserBlockedByAdmin(state.auth.username);
+      if (!blocked) {
+        enterMainApp();
+      } else {
+        renderLockedScreen(blocked);
+      }
+    });
+    document.getElementById("btnLockLogout").addEventListener("click", logoutUser);
+  }
+
+  function startStudentConfigPolling() {
+    if (configPollInterval) clearInterval(configPollInterval);
+    configPollInterval = setInterval(async () => {
+      if (!state.auth.username || state.auth.username === ADMIN_USER) return;
+      const prevReason = isUserBlockedByAdmin(state.auth.username);
+      await pullAdminConfigFromFirebase();
+      const nextReason = isUserBlockedByAdmin(state.auth.username);
+      if (nextReason && nextReason !== prevReason) {
+        renderLockedScreen(nextReason);
+      } else if (!nextReason && prevReason) {
+        enterMainApp();
+      }
+    }, 5000);
   }
 
   async function handleAuthSubmit(e) {
@@ -2276,7 +2466,18 @@
     const submitBtn = document.getElementById("btnAuthSubmit");
     if (submitBtn && getFirebaseBaseUrl()) {
       submitBtn.disabled = true;
-      submitBtn.textContent = "Đang đồng bộ tiến trình...";
+      submitBtn.textContent = "Đang kiểm tra & đồng bộ...";
+    }
+
+    await pullAdminConfigFromFirebase();
+    const blockedReason = isUserBlockedByAdmin(username);
+    if (blockedReason) {
+      renderAuthScreen(
+        blockedReason === "site"
+          ? "Trang web hiện đang bị Quản trị viên tạm khóa. Vui lòng quay lại sau."
+          : "Tài khoản này đang bị Quản trị viên khóa. Vui lòng liên hệ Quản trị viên."
+      );
+      return;
     }
 
     const localKey = `${USER_PREFIX}${username}`;
@@ -2294,9 +2495,6 @@
 
     if (candidates.length > 0) {
       applyLoadedPayload(candidates[0]);
-      if (pendingAvatarUrl) {
-        state.auth.avatarDataUrl = pendingAvatarUrl;
-      }
     } else {
       state.bookId = "ket1";
       state.testId = "t1";
@@ -2315,7 +2513,7 @@
     state.auth = {
       username,
       fullName: username === ADMIN_USER ? "Quản trị viên (Admin)" : username.toUpperCase(),
-      avatarDataUrl: pendingAvatarUrl || (state.auth && state.auth.avatarDataUrl) || "",
+      avatarDataUrl: "",
       passwordHash: ""
     };
 
@@ -2329,20 +2527,33 @@
 
   function logoutUser() {
     clearInterval(timerInterval);
+    stopAdminAutoRefresh();
+    if (configPollInterval) {
+      clearInterval(configPollInterval);
+      configPollInterval = null;
+    }
     state.timerRunning = false;
     const audioEl = document.getElementById("audioPlayer");
     if (audioEl) audioEl.pause();
     localStorage.removeItem(SESSION_KEY);
     state.auth = { username: "", fullName: "", avatarDataUrl: "", passwordHash: "" };
-    pendingAvatarUrl = "";
     renderAuthScreen("");
   }
 
   function enterMainApp() {
+    const blocked = isUserBlockedByAdmin(state.auth.username);
+    if (blocked) {
+      renderLockedScreen(blocked);
+      startStudentConfigPolling();
+      return;
+    }
     document.getElementById("authGateRoot").innerHTML = "";
     setAppShellVisible(true);
     updateUserChip();
     renderAll();
+    if (state.auth.username !== ADMIN_USER) {
+      startStudentConfigPolling();
+    }
     if (state.lastQuestion && isExamStarted() && !isTestSubmitted()) {
       setTimeout(() => {
         const el = document.getElementById(`question-${state.lastQuestion}`);
@@ -2358,6 +2569,7 @@
     renderSplashScreen();
 
     const delay = new Promise(resolve => setTimeout(resolve, 1100));
+    const cfgPromise = pullAdminConfigFromFirebase().catch(() => {});
     let fbPromise = Promise.resolve();
     if (state.auth.username && state.auth.username !== ADMIN_USER && getFirebaseBaseUrl()) {
       fbPromise = pullUserFromFirebase(state.auth.username)
@@ -2370,7 +2582,7 @@
         .catch(() => {});
     }
 
-    await Promise.all([delay, fbPromise]);
+    await Promise.all([delay, cfgPromise, fbPromise]);
 
     if (state.auth.username && ALL_VALID_USERS.includes(state.auth.username)) {
       if (state.auth.username === ADMIN_USER) state.mode = "admin";

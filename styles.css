@@ -2455,6 +2455,21 @@ body[data-theme="dark"] .splash-emblem {
   color: var(--on-surface-muted);
 }
 
+.status-badge.locked {
+  background: #FEF2F2;
+  color: #B43C3C;
+}
+
+.btn-lock-acc {
+  color: #B43C3C;
+  border-color: rgba(180, 60, 60, 0.45);
+}
+
+.btn-unlock-acc {
+  color: #007A4D;
+  border-color: rgba(47, 133, 90, 0.45);
+}
+
 .admin-detail-panel {
   margin-top: 18px;
   padding: 18px;
