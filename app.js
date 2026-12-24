@@ -4,6 +4,9 @@
   const SESSION_KEY = "ket_listening_session_v1";
   const USER_PREFIX = "ket_listening_user_";
   const FIXED_USERS = ["pnl", "nthn", "dhn", "ntd", "phh", "vmp", "nbd", "btt", "vntd"];
+  const ADMIN_USER = "admin";
+  const ADMIN_PASS = "Admin@20267890";
+  const ALL_VALID_USERS = [...FIXED_USERS, ADMIN_USER];
   const DEFAULT_TIMER_SEC = 1800; // 30 minutes
   const FIVE_MIN_SEC = 300;
 
@@ -49,6 +52,7 @@
   let currentAudioSrc = "";
   let lastValidAudioTime = 0;
   let pendingAvatarUrl = "";
+  let adminSelectedUser = FIXED_USERS[0];
 
   function testKey(bookId = state.bookId, testId = state.testId) {
     return `${bookId}_${testId}`;
@@ -120,7 +124,7 @@
   function loadPersisted() {
     try {
       const sessionUser = sanitizeUsername(localStorage.getItem(SESSION_KEY) || "");
-      if (!sessionUser || !FIXED_USERS.includes(sessionUser)) return;
+      if (!sessionUser || !ALL_VALID_USERS.includes(sessionUser)) return;
       const raw = localStorage.getItem(`${USER_PREFIX}${sessionUser}`);
       if (raw) {
         applyLoadedPayload(JSON.parse(raw));
@@ -598,6 +602,13 @@
 
   function renderModePills() {
     const submitted = isTestSubmitted();
+    const isAdmin = state.auth.username === ADMIN_USER;
+    document.querySelectorAll(".admin-only-nav").forEach(el => {
+      el.style.display = isAdmin ? "" : "none";
+    });
+    if (!isAdmin && state.mode === "admin") {
+      state.mode = "practice";
+    }
     if (!submitted && state.mode === "answerkey") {
       state.mode = "practice";
     }
@@ -1572,9 +1583,242 @@
     });
   }
 
+  function formatDateTime(ts) {
+    if (!ts) return "Chưa hoạt động";
+    const d = new Date(ts);
+    const pad = n => String(n).padStart(2, "0");
+    return `${pad(d.getHours())}:${pad(d.getMinutes())} · ${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}`;
+  }
+
+  function computeRecordStats(record) {
+    if (!record) {
+      return {
+        exists: false,
+        submittedCount: 0,
+        totalAnswered: 0,
+        avgScore5: "0",
+        statusText: "Chưa đăng nhập / làm bài",
+        statusType: "idle",
+        updatedAt: 0,
+        testsDetail: []
+      };
+    }
+
+    const ansMap = record.answers || {};
+    const subMap = record.submitted || {};
+    const manMap = record.manualCorrect || {};
+    const remMap = record.remainingTimes || {};
+    let submittedCount = 0;
+    let totalCorrectSub = 0;
+    let totalAnswered = 0;
+    const testsDetail = [];
+
+    for (const b of DATA.books) {
+      for (const t of b.tests) {
+        const k = `${b.id}_${t.id}`;
+        const ans = ansMap[k] || {};
+        const man = manMap[k] || {};
+        const isSub = Boolean(subMap[k]);
+
+        let answered = 0;
+        let correct = 0;
+        for (let q = 1; q <= 25; q++) {
+          const u = ans[String(q)];
+          if (u && String(u).trim() !== "") answered++;
+          if (man[String(q)] || isAnswerCorrect(q, u, t.keys[String(q)])) correct++;
+        }
+        totalAnswered += answered;
+        if (isSub) {
+          submittedCount++;
+          totalCorrectSub += correct;
+        }
+        const score5 = formatScore5(correct, 25);
+        const remSec = typeof remMap[k] === "number" ? remMap[k] : null;
+        const usedSec = remSec !== null ? Math.max(0, DEFAULT_TIMER_SEC - remSec) : null;
+        testsDetail.push({
+          bookTitle: b.title,
+          testTitle: t.title,
+          isSub,
+          answered,
+          correct,
+          score5,
+          usedText: usedSec !== null ? formatTime(usedSec) : "—"
+        });
+      }
+    }
+
+    let statusText = "Chưa làm đề nào";
+    let statusType = "idle";
+    if (record.inProgress) {
+      const bObj = DATA.books.find(b => b.id === record.bookId);
+      const tObj = bObj && bObj.tests.find(t => t.id === record.testId);
+      const qTxt = record.lastQuestion ? ` · Câu ${record.lastQuestion}` : "";
+      statusText = `Đang làm: ${bObj ? bObj.shortTitle : record.bookId} · ${tObj ? tObj.title : record.testId}${qTxt}`;
+      statusType = "active";
+    } else if (submittedCount > 0) {
+      statusText = `Đã hoàn thành ${submittedCount}/16 đề`;
+      statusType = "done";
+    } else if (totalAnswered > 0) {
+      statusText = `Đã trả lời ${totalAnswered} câu`;
+      statusType = "active";
+    }
+
+    return {
+      exists: true,
+      submittedCount,
+      totalAnswered,
+      avgScore5: submittedCount > 0 ? formatScore5(totalCorrectSub / submittedCount, 25) : "0",
+      statusText,
+      statusType,
+      updatedAt: record.updatedAt || 0,
+      testsDetail
+    };
+  }
+
+  function renderAdminView() {
+    if (state.auth.username !== ADMIN_USER) return;
+
+    const studentRows = FIXED_USERS.map(uname => {
+      let rec = null;
+      try {
+        const raw = localStorage.getItem(`${USER_PREFIX}${uname}`);
+        if (raw) rec = JSON.parse(raw);
+      } catch (e) { /* ignore */ }
+      return { username: uname, rec, stats: computeRecordStats(rec) };
+    });
+
+    const activeCount = studentRows.filter(s => s.stats.exists).length;
+    const totalSubAll = studentRows.reduce((acc, s) => acc + s.stats.submittedCount, 0);
+    const doneStudents = studentRows.filter(s => s.stats.submittedCount > 0);
+    const overallAvg5 = doneStudents.length > 0
+      ? (doneStudents.reduce((acc, s) => acc + Number(s.stats.avgScore5), 0) / doneStudents.length).toFixed(2).replace(/\.?0+$/, "")
+      : "0";
+
+    const selected = studentRows.find(s => s.username === adminSelectedUser) || studentRows[0];
+
+    const tableRowsHtml = studentRows.map(({ username, stats }) => `
+      <tr>
+        <td><strong>${escapeHtml(username)}</strong></td>
+        <td><span class="status-badge ${stats.statusType}">${escapeHtml(stats.statusText)}</span></td>
+        <td><strong>${stats.submittedCount}/16 đề</strong> (${stats.totalAnswered} câu)</td>
+        <td><strong>${stats.submittedCount > 0 ? `${stats.avgScore5}/5` : "—"}</strong></td>
+        <td style="font-size:12px;color:var(--on-surface-muted);">${escapeHtml(formatDateTime(stats.updatedAt))}</td>
+        <td>
+          <button type="button" class="btn btn-outline btn-xs" data-admin-select="${escapeHtml(username)}">
+            ${username === selected.username ? "Đang xem" : "Xem chi tiết"}
+          </button>
+        </td>
+      </tr>
+    `).join("");
+
+    const detailRowsHtml = selected.stats.testsDetail.map(d => `
+      <tr>
+        <td>${escapeHtml(d.bookTitle)}</td>
+        <td><strong>${escapeHtml(d.testTitle)}</strong></td>
+        <td>${d.isSub ? `<span class="status-badge done">Đã nộp</span>` : (d.answered > 0 ? `<span class="status-badge active">Đang làm (${d.answered}/25)</span>` : `<span class="status-badge idle">Chưa làm</span>`)}</td>
+        <td>${d.isSub || d.answered > 0 ? `<strong>${d.correct}/25</strong>` : "—"}</td>
+        <td>${d.isSub ? `<strong style="color:var(--emerald-dark);">${d.score5}/5</strong>` : "—"}</td>
+        <td class="mono">${escapeHtml(d.usedText)}</td>
+      </tr>
+    `).join("");
+
+    document.getElementById("mainContent").innerHTML = `
+      <div class="guide-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+          <div>
+            <h2 class="section-heading" style="margin:0 0 4px;">Bảng điều khiển Quản trị (Admin)</h2>
+            <p style="margin:0;font-size:13px;color:var(--on-surface-muted);">
+              Theo dõi trạng thái hoạt động, tiến trình làm bài và điểm chi tiết của 9 tài khoản trên trình duyệt này.
+            </p>
+          </div>
+          <button class="btn btn-outline btn-sm" id="btnAdminRefresh" type="button">↻ Làm mới dữ liệu</button>
+        </div>
+
+        <div class="admin-summary-grid">
+          <div class="stat-chip">
+            <div class="stat-chip-label">Tổng tài khoản</div>
+            <div class="stat-chip-val">${FIXED_USERS.length}</div>
+          </div>
+          <div class="stat-chip">
+            <div class="stat-chip-label">Đã hoạt động</div>
+            <div class="stat-chip-val">${activeCount} / ${FIXED_USERS.length}</div>
+          </div>
+          <div class="stat-chip">
+            <div class="stat-chip-label">Tổng đề đã nộp</div>
+            <div class="stat-chip-val">${totalSubAll}</div>
+          </div>
+          <div class="stat-chip is-primary">
+            <div class="stat-chip-label">Điểm TB chung (thang 5)</div>
+            <div class="stat-chip-val">${overallAvg5} / 5</div>
+          </div>
+        </div>
+
+        <div class="admin-table-wrap">
+          <table class="guide-table">
+            <thead>
+              <tr>
+                <th>Tài khoản</th>
+                <th>Trạng thái hoạt động</th>
+                <th>Tiến trình</th>
+                <th>Điểm TB (thang 5)</th>
+                <th>Cập nhật gần nhất</th>
+                <th>Chi tiết</th>
+              </tr>
+            </thead>
+            <tbody>${tableRowsHtml}</tbody>
+          </table>
+        </div>
+
+        <div class="admin-detail-panel">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
+            <div>
+              <strong style="font-size:15px;color:var(--primary);">Chi tiết điểm 16 đề · Tài khoản: ${escapeHtml(selected.username)}</strong>
+              <div style="font-size:12.5px;color:var(--on-surface-muted);">
+                ${escapeHtml(selected.stats.statusText)} · Điểm trung bình: <strong>${selected.stats.avgScore5}/5</strong>
+              </div>
+            </div>
+            ${selected.stats.exists ? `<button class="btn btn-outline btn-xs" id="btnAdminResetUser" type="button" style="color:var(--wrong);border-color:var(--wrong);">Xóa dữ liệu tài khoản này</button>` : ""}
+          </div>
+          <div class="admin-table-wrap" style="background:var(--surface);">
+            <table class="guide-table">
+              <thead>
+                <tr>
+                  <th>Bộ sách</th>
+                  <th>Đề</th>
+                  <th>Trạng thái</th>
+                  <th>Số câu đúng</th>
+                  <th>Điểm (thang 5)</th>
+                  <th>Thời gian làm</th>
+                </tr>
+              </thead>
+              <tbody>${detailRowsHtml}</tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById("btnAdminRefresh").addEventListener("click", renderAdminView);
+    document.querySelectorAll("[data-admin-select]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        adminSelectedUser = btn.dataset.adminSelect;
+        renderAdminView();
+      });
+    });
+    const resetUserBtn = document.getElementById("btnAdminResetUser");
+    if (resetUserBtn) {
+      resetUserBtn.addEventListener("click", () => {
+        localStorage.removeItem(`${USER_PREFIX}${selected.username}`);
+        renderAdminView();
+      });
+    }
+  }
+
   function renderMainContent() {
     renderResultSummaryCard();
-    if (state.mode === "answerkey" && isTestSubmitted()) {
+    if (state.mode === "admin" && state.auth.username === ADMIN_USER) {
+      renderAdminView();
+    } else if (state.mode === "answerkey" && isTestSubmitted()) {
       renderAnswerKeyView();
     } else if (state.mode === "stats") {
       renderStatsView();
@@ -1925,12 +2169,12 @@
     const username = sanitizeUsername(rawUser);
     const password = document.getElementById("authPassword").value;
 
-    if (!FIXED_USERS.includes(username)) {
+    if (!ALL_VALID_USERS.includes(username)) {
       renderAuthScreen("Tài khoản không hợp lệ hoặc chưa được cấp quyền truy cập.");
       return;
     }
 
-    const expectedPassword = `${username}@2026`;
+    const expectedPassword = username === ADMIN_USER ? ADMIN_PASS : `${username}@2026`;
     if (password !== expectedPassword) {
       renderAuthScreen("Mật khẩu không chính xác. Vui lòng thử lại.");
       return;
@@ -1964,10 +2208,14 @@
 
     state.auth = {
       username,
-      fullName: username.toUpperCase(),
+      fullName: username === ADMIN_USER ? "Quản trị viên (Admin)" : username.toUpperCase(),
       avatarDataUrl: pendingAvatarUrl || (state.auth && state.auth.avatarDataUrl) || "",
       passwordHash: ""
     };
+
+    if (username === ADMIN_USER) {
+      state.mode = "admin";
+    }
 
     savePersisted();
     enterMainApp();
@@ -2005,7 +2253,8 @@
 
     await new Promise(resolve => setTimeout(resolve, 1100));
 
-    if (state.auth.username && FIXED_USERS.includes(state.auth.username)) {
+    if (state.auth.username && ALL_VALID_USERS.includes(state.auth.username)) {
+      if (state.auth.username === ADMIN_USER) state.mode = "admin";
       enterMainApp();
     } else {
       renderAuthScreen("");
