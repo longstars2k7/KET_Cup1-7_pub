@@ -3,7 +3,7 @@
   const STORAGE_KEY = "ket_listening_state_v2";
   const SESSION_KEY = "ket_listening_session_v1";
   const USER_PREFIX = "ket_listening_user_";
-  const FIREBASE_DB_URL = ""; // Dán URL Firebase Realtime Database vào đây (VD: https://ten-project-default-rtdb.asia-southeast1.firebasedatabase.app)
+  const FIREBASE_DB_URL = "https://ketcup1-7-default-rtdb.asia-southeast1.firebasedatabase.app";
   const FIXED_USERS = ["pnl", "nthn", "dhn", "ntd", "phh", "vmp", "nbd", "btt", "vntd"];
   const ADMIN_USER = "admin";
   const ADMIN_PASS = "Admin@20267890";
