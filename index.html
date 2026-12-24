@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,500&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=3.5" />
+  <link rel="stylesheet" href="styles.css?v=3.6" />
 </head>
 <body data-theme="light">
   <!-- Splash & Login/Register Screen Overlay -->
@@ -198,7 +198,7 @@
 
       <footer class="footer">
         <span id="footerBook">KET · CUP 1–4</span>
-        <span>Nội dung trích xuất nguyên bản từ Cambridge KET 1–4 · Bài làm tự lưu trên thiết bị</span>
+        <span>Nội dung trích xuất nguyên bản từ Cambridge KET 1–4 · Bài làm tự lưu trên thiết bị · Phát triển bởi <strong>longpn</strong></span>
       </footer>
     </div>
   </div>
@@ -254,6 +254,35 @@
     </div>
   </div>
 
+  <!-- Floating Chat Button & Drawer (hidden while taking test) -->
+  <button class="chat-fab is-hidden" id="chatFab" type="button" title="Trò chuyện" aria-label="Mở khung trò chuyện">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm0 14H5.17L4 17.17V4h16v12z"/></svg>
+    <span class="chat-fab-label">Trò chuyện</span>
+    <span class="chat-fab-badge" id="chatFabBadge" style="display:none;">0</span>
+  </button>
+
+  <div class="chat-drawer" id="chatDrawer" role="dialog" aria-label="Trò chuyện trực tuyến">
+    <div class="chat-drawer-head">
+      <div>
+        <strong>Trò chuyện trực tuyến</strong>
+        <div class="chat-drawer-sub" id="chatDrawerSub">Nhắn riêng với Quản trị viên (longpn) hoặc bạn học</div>
+      </div>
+      <button class="btn btn-outline btn-xs" id="btnCloseChat" type="button">Đóng</button>
+    </div>
+    <div class="chat-drawer-body" id="chatDrawerBody"></div>
+  </div>
+
+  <!-- Admin Answer Detail Modal -->
+  <div class="modal-backdrop" id="adminAnswersModal" role="dialog" aria-modal="true" aria-label="Chi tiết bài làm học viên">
+    <div class="modal-content" style="max-width:860px;">
+      <div class="modal-head">
+        <strong id="adminAnswersTitle">Chi tiết đáp án</strong>
+        <button class="btn btn-outline btn-xs" id="btnCloseAdminAnswers" type="button">Đóng</button>
+      </div>
+      <div class="modal-body" id="adminAnswersBody" style="text-align:left;background:var(--surface);"></div>
+    </div>
+  </div>
+
   <!-- Zoom Modal -->
   <div class="modal-backdrop" id="zoomModal" role="dialog" aria-modal="true" aria-label="Phóng to hình đề">
     <div class="modal-content">
@@ -267,7 +296,7 @@
     </div>
   </div>
 
-  <script src="data/listening_data.js?v=3.5"></script>
-  <script src="app.js?v=3.5"></script>
+  <script src="data/listening_data.js?v=3.6"></script>
+  <script src="app.js?v=3.6"></script>
 </body>
 </html>

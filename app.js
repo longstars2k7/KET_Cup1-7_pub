@@ -43,11 +43,13 @@
       passwordHash: ""
     },
     answers: {},      // { "ket1_t1": { "1": "B", ... } }
+    answerHistory: {},// { "ket1_t1": { "1": [{ val: "A", ts: ... }, ...] } }
     flagged: {},      // { "ket1_t1": { "1": true, ... } }
     manualCorrect: {},// { "ket1_t1": { "16": true, ... } }
     submitted: {},    // { "ket1_t1": true }
     remainingTimes: {},// { "ket1_t1": 1120 }
-    playedAudios: {}  // { "assets/audio/...": true }
+    playedAudios: {}, // { "assets/audio/...": true }
+    lastSeen: 0
   };
 
   let timerInterval = null;
@@ -57,6 +59,10 @@
   let firebaseSyncTimer = null;
   let adminPollInterval = null;
   let configPollInterval = null;
+  let presenceInterval = null;
+  let chatPollInterval = null;
+  let chatOpen = false;
+  let chatPeer = null; // username or null (peer list)
   let adminConfig = { siteLocked: false, lockedUsers: {} };
 
   function testKey(bookId = state.bookId, testId = state.testId) {
@@ -85,11 +91,13 @@
         passwordHash: state.auth.passwordHash
       },
       answers: state.answers,
+      answerHistory: state.answerHistory,
       flagged: state.flagged,
       manualCorrect: state.manualCorrect,
       submitted: state.submitted,
       remainingTimes: state.remainingTimes,
-      playedAudios: state.playedAudios
+      playedAudios: state.playedAudios,
+      lastSeen: state.lastSeen || Date.now()
     };
   }
 
@@ -115,11 +123,13 @@
       };
     }
     state.answers = saved.answers || {};
+    state.answerHistory = saved.answerHistory || {};
     state.flagged = saved.flagged || {};
     state.manualCorrect = saved.manualCorrect || {};
     state.submitted = saved.submitted || {};
     state.remainingTimes = saved.remainingTimes || {};
     state.playedAudios = saved.playedAudios || {};
+    state.lastSeen = saved.lastSeen || 0;
   }
 
   function getActiveStorageKey() {
@@ -861,11 +871,24 @@
 
   // Answer & Flag handlers
   function setAnswer(qNum, val, sourceEl) {
+    const k = testKey();
     const ans = getTestAnswers();
-    ans[String(qNum)] = val;
+    const qStr = String(qNum);
+    ans[qStr] = val;
+
+    if (!state.answerHistory[k]) state.answerHistory[k] = {};
+    if (!Array.isArray(state.answerHistory[k][qStr])) state.answerHistory[k][qStr] = [];
+    const hist = state.answerHistory[k][qStr];
+    const lastEntry = hist[hist.length - 1];
+    if (!lastEntry || lastEntry.val !== val) {
+      hist.push({ val, ts: Date.now() });
+      if (hist.length > 10) hist.shift();
+    }
+
     state.lastQuestion = Number(qNum);
     state.partId = `part${Math.ceil(Number(qNum) / 5)}`;
     state.inProgress = true;
+    state.lastSeen = Date.now();
     savePersisted(false);
     syncQuestionUI(qNum, val, sourceEl);
     refreshProgressIndicators();
@@ -1462,6 +1485,7 @@
     const k = testKey();
     const test = getCurrentTest();
     delete state.answers[k];
+    delete state.answerHistory[k];
     delete state.flagged[k];
     delete state.manualCorrect[k];
     delete state.submitted[k];
@@ -1736,14 +1760,17 @@
         submittedCount: 0,
         totalAnswered: 0,
         avgScore5: "0",
-        statusText: "Chưa đăng nhập / làm bài",
-        statusType: "idle",
+        presenceText: "Chưa đăng nhập",
+        presenceType: "idle",
+        activityText: "Chưa làm bài",
+        activityType: "idle",
         updatedAt: 0,
         testsDetail: []
       };
     }
 
     const ansMap = record.answers || {};
+    const histMap = record.answerHistory || {};
     const subMap = record.submitted || {};
     const manMap = record.manualCorrect || {};
     const remMap = record.remainingTimes || {};
@@ -1756,6 +1783,7 @@
       for (const t of b.tests) {
         const k = `${b.id}_${t.id}`;
         const ans = ansMap[k] || {};
+        const hist = histMap[k] || {};
         const man = manMap[k] || {};
         const isSub = Boolean(subMap[k]);
 
@@ -1775,31 +1803,42 @@
         const remSec = typeof remMap[k] === "number" ? remMap[k] : null;
         const usedSec = remSec !== null ? Math.max(0, DEFAULT_TIMER_SEC - remSec) : null;
         testsDetail.push({
+          bookId: b.id,
+          testId: t.id,
           bookTitle: b.title,
+          shortLabel: `C${b.num}·T${t.id.replace("t", "")}`,
           testTitle: t.title,
           isSub,
           answered,
           correct,
           score5,
-          usedText: usedSec !== null ? formatTime(usedSec) : "—"
+          usedText: usedSec !== null ? formatTime(usedSec) : "—",
+          ans,
+          man,
+          hist
         });
       }
     }
 
-    let statusText = "Chưa làm đề nào";
-    let statusType = "idle";
+    const lastSeenTs = record.lastSeen || 0;
+    const isOnline = lastSeenTs > 0 && (Date.now() - lastSeenTs) < 40000;
+    const presenceText = isOnline ? "Đang hoạt động" : "Không hoạt động";
+    const presenceType = isOnline ? "done" : "idle";
+
+    let activityText = "Chưa làm bài";
+    let activityType = "idle";
     if (record.inProgress) {
       const bObj = DATA.books.find(b => b.id === record.bookId);
       const tObj = bObj && bObj.tests.find(t => t.id === record.testId);
       const qTxt = record.lastQuestion ? ` · Câu ${record.lastQuestion}` : "";
-      statusText = `Đang làm: ${bObj ? bObj.shortTitle : record.bookId} · ${tObj ? tObj.title : record.testId}${qTxt}`;
-      statusType = "active";
+      activityText = `Đang làm bài ${tObj ? tObj.title : record.testId} (${bObj ? bObj.shortTitle : record.bookId})${qTxt}`;
+      activityType = "active";
     } else if (submittedCount > 0) {
-      statusText = `Đã hoàn thành ${submittedCount}/16 đề`;
-      statusType = "done";
+      activityText = `Đã hoàn thành ${submittedCount}/16 đề`;
+      activityType = "done";
     } else if (totalAnswered > 0) {
-      statusText = `Đã trả lời ${totalAnswered} câu`;
-      statusType = "active";
+      activityText = `Đang làm dở (${totalAnswered} câu)`;
+      activityType = "active";
     }
 
     return {
@@ -1807,11 +1846,73 @@
       submittedCount,
       totalAnswered,
       avgScore5: submittedCount > 0 ? formatScore5(totalCorrectSub / submittedCount, 25) : "0",
-      statusText,
-      statusType,
+      presenceText,
+      presenceType,
+      activityText,
+      activityType,
       updatedAt: record.updatedAt || 0,
       testsDetail
     };
+  }
+
+  function openAdminAnswersModal(username, detail) {
+    const book = DATA.books.find(b => b.id === detail.bookId);
+    const test = book && book.tests.find(t => t.id === detail.testId);
+    if (!test) return;
+
+    document.getElementById("adminAnswersTitle").textContent =
+      `Bài làm chi tiết · ${username} · ${detail.bookTitle} · ${detail.testTitle} (${detail.correct}/25 câu · ${detail.score5}/5 điểm)`;
+
+    const rowsHtml = Array.from({ length: 25 }, (_, i) => {
+      const q = i + 1;
+      const qStr = String(q);
+      const userVal = detail.ans[qStr] || "";
+      const keyVal = test.keys[qStr] || "";
+      const isMan = Boolean(detail.man[qStr]);
+      const ok = isMan || isAnswerCorrect(q, userVal, keyVal);
+      const histArr = Array.isArray(detail.hist[qStr]) ? detail.hist[qStr] : [];
+
+      const histHtml = histArr.length > 0
+        ? `<div class="history-trail">${histArr.map(h => {
+            const d = new Date(h.ts);
+            const p = n => String(n).padStart(2, "0");
+            const tStr = `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+            return `<span class="history-chip">${h.val ? escapeHtml(h.val) : "∅"} <small style="opacity:0.65;">(${tStr})</small></span>`;
+          }).join(" → ")}</div>`
+        : `<span style="font-size:12px;color:var(--on-surface-muted);">Không có lịch sử đổi</span>`;
+
+      return `
+        <tr>
+          <td><strong>Câu ${q}</strong></td>
+          <td>${userVal ? `<strong>${escapeHtml(userVal)}</strong>` : "<span style='color:var(--on-surface-muted)'>—</span>"}</td>
+          <td><strong>${escapeHtml(keyVal)}</strong></td>
+          <td>
+            <span style="font-weight:700;color:${!userVal && !isMan ? "var(--on-surface-muted)" : (ok ? "#1e6b43" : "#B43C3C")}">
+              ${!userVal && !isMan ? "Chưa làm" : (ok ? (isMan ? "✓ Đúng (tự chấm)" : "✓ Đúng") : "✗ Sai")}
+            </span>
+          </td>
+          <td>${histHtml}</td>
+        </tr>
+      `;
+    }).join("");
+
+    document.getElementById("adminAnswersBody").innerHTML = `
+      <div class="admin-table-wrap">
+        <table class="guide-table">
+          <thead>
+            <tr>
+              <th>Câu</th>
+              <th>Đáp án đã chọn</th>
+              <th>Đáp án gốc</th>
+              <th>Kết quả</th>
+              <th>Lịch sử chỉnh sửa / thay đổi đáp án</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+    `;
+    document.getElementById("adminAnswersModal").classList.add("open");
   }
 
   function stopAdminAutoRefresh() {
@@ -1869,7 +1970,9 @@
     });
 
     const activeCount = studentRows.filter(s => s.stats.exists).length;
+    const onlineCount = studentRows.filter(s => s.stats.presenceText === "Đang hoạt động").length;
     const totalSubAll = studentRows.reduce((acc, s) => acc + s.stats.submittedCount, 0);
+    const totalPossibleTests = FIXED_USERS.length * 16;
     const doneStudents = studentRows.filter(s => s.stats.submittedCount > 0);
     const overallAvg5 = doneStudents.length > 0
       ? (doneStudents.reduce((acc, s) => acc + Number(s.stats.avgScore5), 0) / doneStudents.length).toFixed(2).replace(/\.?0+$/, "")
@@ -1886,7 +1989,8 @@
           <strong>${escapeHtml(username)}</strong>
           ${isLocked ? `<span class="status-badge locked" style="margin-left:6px;">🔒 Đã khóa</span>` : ""}
         </td>
-        <td><span class="status-badge ${stats.statusType}">${escapeHtml(stats.statusText)}</span></td>
+        <td><span class="status-badge ${stats.presenceType}">${escapeHtml(stats.presenceText)}</span></td>
+        <td><span class="status-badge ${stats.activityType}">${escapeHtml(stats.activityText)}</span></td>
         <td><strong>${stats.submittedCount}/16 đề</strong> (${stats.totalAnswered} câu)</td>
         <td><strong>${stats.submittedCount > 0 ? `${stats.avgScore5}/5` : "—"}</strong></td>
         <td style="font-size:12px;color:var(--on-surface-muted);">${escapeHtml(formatDateTime(stats.updatedAt))}</td>
@@ -1903,14 +2007,31 @@
       </tr>
     `).join("");
 
-    const detailRowsHtml = selected.stats.testsDetail.map(d => `
+    const detail16BarsHtml = selected.stats.testsDetail.map(d => {
+      const pctH = d.isSub ? Math.max(10, Math.round((Number(d.score5) / 5) * 100)) : (d.answered > 0 ? 18 : 0);
+      const cls = d.isSub ? "" : (d.answered > 0 ? "in-progress" : "empty");
+      return `
+        <div class="admin-16bar-col" title="${escapeHtml(d.bookTitle)} · ${escapeHtml(d.testTitle)}: ${d.isSub ? `${d.score5}/5` : (d.answered > 0 ? `${d.answered}/25 câu` : "Chưa làm")}">
+          <span class="admin-16bar-val">${d.isSub ? d.score5 : (d.answered > 0 ? "…" : "")}</span>
+          <div class="admin-16bar-track">
+            <div class="admin-16bar-fill ${cls}" style="height:${pctH}%;"></div>
+          </div>
+          <span class="admin-16bar-lbl">${escapeHtml(d.shortLabel)}</span>
+        </div>
+      `;
+    }).join("");
+
+    const detailRowsHtml = selected.stats.testsDetail.map((d, idx) => `
       <tr>
         <td>${escapeHtml(d.bookTitle)}</td>
         <td><strong>${escapeHtml(d.testTitle)}</strong></td>
-        <td>${d.isSub ? `<span class="status-badge done">Đã nộp</span>` : (d.answered > 0 ? `<span class="status-badge active">Đang làm (${d.answered}/25)</span>` : `<span class="status-badge idle">Chưa làm</span>`)}</td>
+        <td>${d.isSub ? `<span class="status-badge done">Đã nộp</span>` : (d.answered > 0 ? `<span class="status-badge active">Đang làm (${d.answered}/25)</span>` : `<span class="status-badge idle">Chưa làm bài</span>`)}</td>
         <td>${d.isSub || d.answered > 0 ? `<strong>${d.correct}/25</strong>` : "—"}</td>
         <td>${d.isSub ? `<strong style="color:var(--emerald-dark);">${d.score5}/5</strong>` : "—"}</td>
         <td class="mono">${escapeHtml(d.usedText)}</td>
+        <td>
+          ${(d.isSub || d.answered > 0) ? `<button type="button" class="btn btn-outline btn-xs" data-admin-view-ans="${idx}">Xem đáp án</button>` : "—"}
+        </td>
       </tr>
     `).join("");
 
@@ -1918,10 +2039,10 @@
       <div class="guide-card">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
           <div>
-            <h2 class="section-heading" style="margin:0 0 4px;">Bảng điều khiển Quản trị (Admin)</h2>
+            <h2 class="section-heading" style="margin:0 0 4px;">Bảng điều khiển Quản trị · longpn</h2>
             <p style="margin:0;font-size:13px;color:var(--on-surface-muted);">
               ${fbConfigured
-                ? `Đang tự động cập nhật liên tục từ Firebase (${FIXED_USERS.length} tài khoản) · Lần cuối: <strong>${refreshTimeStr}</strong>`
+                ? `Tự động cập nhật liên tục từ Firebase (${FIXED_USERS.length} tài khoản) · Lần cuối: <strong>${refreshTimeStr}</strong>`
                 : `Chế độ cục bộ · Lần cuối: <strong>${refreshTimeStr}</strong>`}
             </p>
           </div>
@@ -1939,22 +2060,38 @@
           </div>
         ` : ""}
 
-        <div class="admin-summary-grid">
-          <div class="stat-chip">
-            <div class="stat-chip-label">Tổng tài khoản</div>
-            <div class="stat-chip-val">${FIXED_USERS.length}</div>
+        <div class="admin-summary-pies">
+          <div class="admin-pie-card">
+            ${renderSmallDonutSvg(onlineCount / FIXED_USERS.length, `${onlineCount}/${FIXED_USERS.length}`, "Online", "#2F855A")}
+            <div class="admin-pie-meta">
+              <span class="admin-pie-lbl">Tổng tài khoản</span>
+              <span class="admin-pie-val">${FIXED_USERS.length} tài khoản</span>
+              <span class="admin-pie-sub">${onlineCount} đang hoạt động</span>
+            </div>
           </div>
-          <div class="stat-chip">
-            <div class="stat-chip-label">Đã hoạt động</div>
-            <div class="stat-chip-val">${activeCount} / ${FIXED_USERS.length}</div>
+          <div class="admin-pie-card">
+            ${renderSmallDonutSvg(activeCount / FIXED_USERS.length, `${activeCount}/${FIXED_USERS.length}`, `${Math.round((activeCount / FIXED_USERS.length) * 100)}%`, "#1B4D3E")}
+            <div class="admin-pie-meta">
+              <span class="admin-pie-lbl">Đã hoạt động</span>
+              <span class="admin-pie-val">${activeCount} / ${FIXED_USERS.length}</span>
+              <span class="admin-pie-sub">Tài khoản có bài làm</span>
+            </div>
           </div>
-          <div class="stat-chip">
-            <div class="stat-chip-label">Tổng đề đã nộp</div>
-            <div class="stat-chip-val">${totalSubAll}</div>
+          <div class="admin-pie-card">
+            ${renderSmallDonutSvg(totalSubAll / totalPossibleTests, `${totalSubAll}`, `/${totalPossibleTests}`, "#C99B3B")}
+            <div class="admin-pie-meta">
+              <span class="admin-pie-lbl">Tổng đề đã nộp</span>
+              <span class="admin-pie-val">${totalSubAll} đề</span>
+              <span class="admin-pie-sub">Trên tổng ${totalPossibleTests} lượt</span>
+            </div>
           </div>
-          <div class="stat-chip is-primary">
-            <div class="stat-chip-label">Điểm TB chung (thang 5)</div>
-            <div class="stat-chip-val">${overallAvg5} / 5</div>
+          <div class="admin-pie-card">
+            ${renderSmallDonutSvg(Number(overallAvg5) / 5, `${overallAvg5}/5`, `${Math.round((Number(overallAvg5) / 5) * 100)}%`, "#1B4D3E")}
+            <div class="admin-pie-meta">
+              <span class="admin-pie-lbl">Điểm TB chung</span>
+              <span class="admin-pie-val">${overallAvg5} / 5</span>
+              <span class="admin-pie-sub">Thang điểm 5 cao nhất</span>
+            </div>
           </div>
         </div>
 
@@ -1963,7 +2100,8 @@
             <thead>
               <tr>
                 <th>Tài khoản</th>
-                <th>Trạng thái hoạt động</th>
+                <th>Trạng thái</th>
+                <th>Hoạt động</th>
                 <th>Tiến trình</th>
                 <th>Điểm TB (thang 5)</th>
                 <th>Cập nhật gần nhất</th>
@@ -1979,11 +2117,14 @@
             <div>
               <strong style="font-size:15px;color:var(--primary);">Chi tiết điểm 16 đề · Tài khoản: ${escapeHtml(selected.username)}</strong>
               <div style="font-size:12.5px;color:var(--on-surface-muted);">
-                ${escapeHtml(selected.stats.statusText)} · Điểm trung bình: <strong>${selected.stats.avgScore5}/5</strong>
+                ${escapeHtml(selected.stats.presenceText)} · ${escapeHtml(selected.stats.activityText)} · Điểm TB: <strong>${selected.stats.avgScore5}/5</strong>
               </div>
             </div>
             ${selected.stats.exists ? `<button class="btn btn-outline btn-xs" id="btnAdminResetUser" type="button" style="color:var(--wrong);border-color:var(--wrong);">Xóa dữ liệu tài khoản này</button>` : ""}
           </div>
+
+          <div class="admin-16bar-chart" aria-label="Biểu đồ điểm 16 đề">${detail16BarsHtml}</div>
+
           <div class="admin-table-wrap" style="background:var(--surface);">
             <table class="guide-table">
               <thead>
@@ -1994,6 +2135,7 @@
                   <th>Số câu đúng</th>
                   <th>Điểm (thang 5)</th>
                   <th>Thời gian làm</th>
+                  <th>Bài làm</th>
                 </tr>
               </thead>
               <tbody>${detailRowsHtml}</tbody>
@@ -2028,6 +2170,12 @@
           lockedUsers: nextLocked
         });
         renderAdminView(false);
+      });
+    });
+    document.querySelectorAll("[data-admin-view-ans]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const detail = selected.stats.testsDetail[Number(btn.dataset.adminViewAns)];
+        if (detail) openAdminAnswersModal(selected.username, detail);
       });
     });
     const resetUserBtn = document.getElementById("btnAdminResetUser");
@@ -2069,6 +2217,7 @@
     renderModePills();
     updateTimerUI();
     updateAudioBar();
+    updateChatFabVisibility();
     renderMainContent();
   }
 
@@ -2129,6 +2278,35 @@
 
     document.getElementById("btnTimerToggle").addEventListener("click", toggleTimer);
     document.getElementById("btnFinishTest").addEventListener("click", submitCurrentTest);
+
+    // Admin answers modal
+    const adminAnswersModal = document.getElementById("adminAnswersModal");
+    const closeAdminAnswers = () => adminAnswersModal.classList.remove("open");
+    const btnCloseAdminAnswers = document.getElementById("btnCloseAdminAnswers");
+    if (btnCloseAdminAnswers) btnCloseAdminAnswers.addEventListener("click", closeAdminAnswers);
+    if (adminAnswersModal) {
+      adminAnswersModal.addEventListener("click", (e) => {
+        if (e.target.id === "adminAnswersModal") closeAdminAnswers();
+      });
+    }
+
+    // Chat FAB & Drawer
+    const chatFab = document.getElementById("chatFab");
+    const btnCloseChat = document.getElementById("btnCloseChat");
+    if (chatFab) {
+      chatFab.addEventListener("click", () => {
+        if (state.timerRunning && !isTestSubmitted()) return;
+        chatOpen = !chatOpen;
+        document.getElementById("chatDrawer").classList.toggle("open", chatOpen);
+        if (chatOpen) renderChatDrawer();
+      });
+    }
+    if (btnCloseChat) {
+      btnCloseChat.addEventListener("click", () => {
+        chatOpen = false;
+        document.getElementById("chatDrawer").classList.remove("open");
+      });
+    }
 
     // Rules modal
     const rulesModal = document.getElementById("rulesModal");
@@ -2407,8 +2585,8 @@
             </h2>
             <p style="margin:0;font-size:14px;color:var(--on-surface-muted);line-height:1.6;">
               ${isSite
-                ? "Quản trị viên đã tạm khóa trang web. Vui lòng quay lại sau khi trang web được mở khóa."
-                : `Tài khoản <strong>${escapeHtml(state.auth.username)}</strong> hiện đã bị Quản trị viên tạm khóa. Vui lòng liên hệ Quản trị viên để được mở khóa.`}
+                ? "Quản trị viên (longpn) đã tạm khóa trang web. Vui lòng quay lại sau khi trang web được mở khóa."
+                : `Tài khoản <strong>${escapeHtml(state.auth.username)}</strong> hiện đã bị Quản trị viên (longpn) tạm khóa. Vui lòng liên hệ Quản trị viên (longpn) để được mở khóa.`}
             </p>
             <div style="display:flex;gap:10px;width:100%;flex-wrap:wrap;">
               <button type="button" class="btn btn-primary" id="btnRetryLockCheck" style="flex:1;">↻ Kiểm tra lại</button>
@@ -2474,8 +2652,8 @@
     if (blockedReason) {
       renderAuthScreen(
         blockedReason === "site"
-          ? "Trang web hiện đang bị Quản trị viên tạm khóa. Vui lòng quay lại sau."
-          : "Tài khoản này đang bị Quản trị viên khóa. Vui lòng liên hệ Quản trị viên."
+          ? "Trang web hiện đang bị Quản trị viên (longpn) tạm khóa. Vui lòng quay lại sau."
+          : "Tài khoản này đang bị Quản trị viên (longpn) khóa. Vui lòng liên hệ Quản trị viên (longpn)."
       );
       return;
     }
@@ -2512,7 +2690,7 @@
 
     state.auth = {
       username,
-      fullName: username === ADMIN_USER ? "Quản trị viên (Admin)" : username.toUpperCase(),
+      fullName: username === ADMIN_USER ? "Quản trị viên (longpn)" : username.toUpperCase(),
       avatarDataUrl: "",
       passwordHash: ""
     };
@@ -2520,6 +2698,7 @@
     if (username === ADMIN_USER) {
       state.mode = "admin";
     }
+    state.lastSeen = Date.now();
 
     savePersisted(true);
     enterMainApp();
@@ -2532,12 +2711,318 @@
       clearInterval(configPollInterval);
       configPollInterval = null;
     }
+    if (presenceInterval) {
+      clearInterval(presenceInterval);
+      presenceInterval = null;
+    }
+    if (chatPollInterval) {
+      clearInterval(chatPollInterval);
+      chatPollInterval = null;
+    }
+    chatOpen = false;
+    chatPeer = null;
+    const chatDrawer = document.getElementById("chatDrawer");
+    if (chatDrawer) chatDrawer.classList.remove("open");
+
+    if (state.auth.username && state.auth.username !== ADMIN_USER) {
+      state.lastSeen = 0;
+      savePersisted(true);
+    }
+
     state.timerRunning = false;
     const audioEl = document.getElementById("audioPlayer");
     if (audioEl) audioEl.pause();
     localStorage.removeItem(SESSION_KEY);
     state.auth = { username: "", fullName: "", avatarDataUrl: "", passwordHash: "" };
+    updateChatFabVisibility();
     renderAuthScreen("");
+  }
+
+  // =========================================================================
+  // PRESENCE HEARTBEAT & DIRECT CHAT SYSTEM
+  // =========================================================================
+  function startPresenceHeartbeat() {
+    if (presenceInterval) clearInterval(presenceInterval);
+    if (!state.auth.username || state.auth.username === ADMIN_USER) return;
+    state.lastSeen = Date.now();
+    savePersisted(true);
+    presenceInterval = setInterval(() => {
+      if (!state.auth.username || state.auth.username === ADMIN_USER) return;
+      state.lastSeen = Date.now();
+      savePersisted(true);
+    }, 15000);
+  }
+
+  function updateChatFabVisibility() {
+    const fab = document.getElementById("chatFab");
+    const drawer = document.getElementById("chatDrawer");
+    if (!fab) return;
+    const loggedIn = Boolean(state.auth.username);
+    const doingExam = state.timerRunning && !isTestSubmitted();
+    const shouldHide = !loggedIn || doingExam;
+    fab.classList.toggle("is-hidden", shouldHide);
+    if (shouldHide && drawer) {
+      chatOpen = false;
+      drawer.classList.remove("open");
+    }
+  }
+
+  function chatRoomId(u1, u2) {
+    return [sanitizeUsername(u1), sanitizeUsername(u2)].sort().join("__");
+  }
+
+  async function fetchChatData() {
+    const base = getFirebaseBaseUrl();
+    if (!base) return { perms: {}, rooms: {} };
+    try {
+      const res = await fetch(`${base}/ket_users/_chat_v1.json`, { cache: "no-store" });
+      if (!res.ok) return { perms: {}, rooms: {} };
+      const data = await res.json();
+      if (!data || typeof data !== "object") return { perms: {}, rooms: {} };
+      return {
+        perms: data.perms && typeof data.perms === "object" ? data.perms : {},
+        rooms: data.rooms && typeof data.rooms === "object" ? data.rooms : {}
+      };
+    } catch (e) {
+      return { perms: {}, rooms: {} };
+    }
+  }
+
+  async function setChatPermission(roomId, permObj) {
+    const base = getFirebaseBaseUrl();
+    if (!base) return;
+    await fetch(`${base}/ket_users/_chat_v1/perms/${encodeURIComponent(roomId)}.json`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(permObj)
+    });
+  }
+
+  async function sendChatMessage(roomId, text) {
+    const base = getFirebaseBaseUrl();
+    if (!base || !text.trim()) return;
+    const msg = {
+      from: state.auth.username,
+      text: text.trim().slice(0, 500),
+      ts: Date.now()
+    };
+    await fetch(`${base}/ket_users/_chat_v1/rooms/${encodeURIComponent(roomId)}.json`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(msg)
+    });
+  }
+
+  function formatChatTime(ts) {
+    if (!ts) return "";
+    const d = new Date(ts);
+    const p = n => String(n).padStart(2, "0");
+    return `${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  async function refreshChatBadgeOnly() {
+    if (!state.auth.username || (state.timerRunning && !isTestSubmitted())) return;
+    const me = state.auth.username;
+    const { perms } = await fetchChatData();
+    let pendingCount = 0;
+    Object.values(perms).forEach(p => {
+      if (p && p.to === me && p.status === "pending") pendingCount++;
+    });
+    const badge = document.getElementById("chatFabBadge");
+    if (badge) {
+      badge.style.display = pendingCount > 0 ? "inline-flex" : "none";
+      badge.textContent = String(pendingCount);
+    }
+  }
+
+  async function renderChatDrawer() {
+    const body = document.getElementById("chatDrawerBody");
+    const subEl = document.getElementById("chatDrawerSub");
+    if (!body || !state.auth.username) return;
+    const me = state.auth.username;
+    const { perms, rooms } = await fetchChatData();
+
+    // Update badge
+    let pendingIncoming = 0;
+    Object.values(perms).forEach(p => {
+      if (p && p.to === me && p.status === "pending") pendingIncoming++;
+    });
+    const badge = document.getElementById("chatFabBadge");
+    if (badge) {
+      badge.style.display = pendingIncoming > 0 ? "inline-flex" : "none";
+      badge.textContent = String(pendingIncoming);
+    }
+
+    if (!chatPeer) {
+      if (subEl) subEl.textContent = "Chọn Quản trị viên (longpn) hoặc tài khoản khác để nhắn riêng";
+      const peers = ALL_VALID_USERS.filter(u => u !== me);
+      body.innerHTML = `
+        <div class="chat-peer-list">
+          ${peers.map(u => {
+            const isAdm = u === ADMIN_USER;
+            const rid = chatRoomId(me, u);
+            const perm = perms[rid];
+            const roomMsgs = rooms[rid] ? Object.values(rooms[rid]) : [];
+            const lastMsg = roomMsgs.length > 0 ? roomMsgs[roomMsgs.length - 1] : null;
+
+            let badgeHtml = `<span class="status-badge idle">Cần đồng ý</span>`;
+            if (isAdm) {
+              badgeHtml = `<span class="status-badge done">Nhắn trực tiếp</span>`;
+            } else if (perm && perm.status === "accepted") {
+              badgeHtml = `<span class="status-badge done">Đã kết nối</span>`;
+            } else if (perm && perm.status === "pending" && perm.to === me) {
+              badgeHtml = `<span class="status-badge active">Lời mời mới!</span>`;
+            } else if (perm && perm.status === "pending" && perm.from === me) {
+              badgeHtml = `<span class="status-badge active">Đang chờ</span>`;
+            } else if (perm && perm.status === "declined") {
+              badgeHtml = `<span class="status-badge locked">Đã từ chối</span>`;
+            }
+
+            const label = isAdm ? "Quản trị viên (longpn)" : u;
+            const preview = lastMsg ? `${lastMsg.from === me ? "Bạn: " : ""}${lastMsg.text}` : "Chưa có tin nhắn";
+            return `
+              <button type="button" class="chat-peer-btn" data-chat-peer="${escapeHtml(u)}">
+                <div style="min-width:0;flex:1;">
+                  <div style="font-weight:700;font-size:13.5px;color:var(--primary);">${escapeHtml(label)}</div>
+                  <div style="font-size:11.5px;color:var(--on-surface-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(preview)}</div>
+                </div>
+                ${badgeHtml}
+              </button>
+            `;
+          }).join("")}
+        </div>
+      `;
+      body.querySelectorAll("[data-chat-peer]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          chatPeer = btn.dataset.chatPeer;
+          renderChatDrawer();
+        });
+      });
+      return;
+    }
+
+    // Active 1-on-1 conversation
+    const peerLabel = chatPeer === ADMIN_USER ? "Quản trị viên (longpn)" : chatPeer;
+    if (subEl) subEl.textContent = `Đang trò chuyện với ${peerLabel}`;
+    const rid = chatRoomId(me, chatPeer);
+    const perm = perms[rid];
+    const isAllowed = me === ADMIN_USER || chatPeer === ADMIN_USER || (perm && perm.status === "accepted");
+
+    if (!isAllowed) {
+      let gateHtml = "";
+      if (perm && perm.status === "pending" && perm.to === me) {
+        gateHtml = `
+          <p style="margin:0 0 12px;font-size:13.5px;"><strong>${escapeHtml(chatPeer)}</strong> muốn trò chuyện riêng với bạn.</p>
+          <div style="display:flex;gap:8px;justify-content:center;">
+            <button type="button" class="btn btn-primary btn-sm" id="btnChatAccept">✓ Đồng ý</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btnChatDecline">✕ Từ chối</button>
+          </div>
+        `;
+      } else if (perm && perm.status === "pending" && perm.from === me) {
+        gateHtml = `
+          <p style="margin:0;font-size:13.5px;color:var(--on-surface-muted);">
+            Đã gửi lời mời trò chuyện tới <strong>${escapeHtml(chatPeer)}</strong>. Vui lòng chờ ${escapeHtml(chatPeer)} đồng ý.
+          </p>
+        `;
+      } else {
+        gateHtml = `
+          <p style="margin:0 0 12px;font-size:13.5px;color:var(--on-surface-muted);">
+            Để nhắn tin riêng với <strong>${escapeHtml(chatPeer)}</strong>, tài khoản này cần đồng ý lời mời của bạn.
+          </p>
+          <button type="button" class="btn btn-primary btn-sm" id="btnChatInvite">Gửi lời mời trò chuyện</button>
+        `;
+      }
+
+      body.innerHTML = `
+        <div class="chat-thread-head">
+          <button type="button" class="btn btn-outline btn-xs" id="btnChatBack">← Danh sách</button>
+          <strong style="font-size:13.5px;">${escapeHtml(peerLabel)}</strong>
+          <span></span>
+        </div>
+        <div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;">
+          ${gateHtml}
+        </div>
+      `;
+
+      document.getElementById("btnChatBack").addEventListener("click", () => {
+        chatPeer = null;
+        renderChatDrawer();
+      });
+      const invBtn = document.getElementById("btnChatInvite");
+      if (invBtn) {
+        invBtn.addEventListener("click", async () => {
+          await setChatPermission(rid, { from: me, to: chatPeer, status: "pending", ts: Date.now() });
+          renderChatDrawer();
+        });
+      }
+      const accBtn = document.getElementById("btnChatAccept");
+      if (accBtn) {
+        accBtn.addEventListener("click", async () => {
+          await setChatPermission(rid, { from: perm.from, to: me, status: "accepted", ts: Date.now() });
+          renderChatDrawer();
+        });
+      }
+      const decBtn = document.getElementById("btnChatDecline");
+      if (decBtn) {
+        decBtn.addEventListener("click", async () => {
+          await setChatPermission(rid, { from: perm.from, to: me, status: "declined", ts: Date.now() });
+          renderChatDrawer();
+        });
+      }
+      return;
+    }
+
+    const rawMsgs = rooms[rid] ? Object.values(rooms[rid]) : [];
+    rawMsgs.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+
+    body.innerHTML = `
+      <div class="chat-thread-head">
+        <button type="button" class="btn btn-outline btn-xs" id="btnChatBack">← Danh sách</button>
+        <strong style="font-size:13.5px;">${escapeHtml(peerLabel)}</strong>
+        <span class="status-badge done">Đã kết nối</span>
+      </div>
+      <div class="chat-messages" id="chatMessagesList">
+        ${rawMsgs.length === 0
+          ? `<div style="text-align:center;color:var(--on-surface-muted);font-size:12.5px;margin-top:20px;">Hãy gửi tin nhắn đầu tiên...</div>`
+          : rawMsgs.map(m => `
+            <div class="chat-msg ${m.from === me ? "mine" : "theirs"}">
+              <div>${escapeHtml(m.text)}</div>
+              <span class="chat-msg-time">${escapeHtml(m.from === me ? "Bạn" : m.from)} · ${formatChatTime(m.ts)}</span>
+            </div>
+          `).join("")}
+      </div>
+      <form class="chat-input-row" id="chatSendForm">
+        <input id="chatMsgInput" type="text" placeholder="Nhập tin nhắn..." autocomplete="off" />
+        <button type="submit" class="btn btn-primary btn-xs">Gửi</button>
+      </form>
+    `;
+
+    const msgList = document.getElementById("chatMessagesList");
+    if (msgList) msgList.scrollTop = msgList.scrollHeight;
+
+    document.getElementById("btnChatBack").addEventListener("click", () => {
+      chatPeer = null;
+      renderChatDrawer();
+    });
+
+    document.getElementById("chatSendForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const inp = document.getElementById("chatMsgInput");
+      const val = inp ? inp.value : "";
+      if (!val.trim()) return;
+      inp.value = "";
+      await sendChatMessage(rid, val);
+      renderChatDrawer();
+    });
+  }
+
+  function startChatPolling() {
+    if (chatPollInterval) clearInterval(chatPollInterval);
+    chatPollInterval = setInterval(() => {
+      if (!state.auth.username || (state.timerRunning && !isTestSubmitted())) return;
+      if (chatOpen) renderChatDrawer();
+      else refreshChatBadgeOnly();
+    }, 3500);
   }
 
   function enterMainApp() {
@@ -2553,7 +3038,10 @@
     renderAll();
     if (state.auth.username !== ADMIN_USER) {
       startStudentConfigPolling();
+      startPresenceHeartbeat();
     }
+    startChatPolling();
+    refreshChatBadgeOnly();
     if (state.lastQuestion && isExamStarted() && !isTestSubmitted()) {
       setTimeout(() => {
         const el = document.getElementById(`question-${state.lastQuestion}`);
