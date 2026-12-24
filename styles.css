@@ -2844,3 +2844,146 @@ body[data-theme="dark"] .splash-emblem {
     grid-template-columns: 1fr;
   }
 }
+
+/* =========================================================
+   ENHANCED MULTI-DEVICE RESPONSIVE (DESKTOP / TABLET / MOBILE)
+========================================================= */
+@media (max-width: 1024px) {
+  .container,
+  .main-wrap {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .admin-bar-chart {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
+
+@media (max-width: 767px) {
+  .topbar-inner {
+    height: auto;
+    min-height: 54px;
+    padding: 8px 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .topbar-left {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .topbar-right {
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .topbar-sub,
+  .save-pill-text {
+    display: none;
+  }
+  .admin-header {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .admin-actions {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .admin-actions .btn {
+    flex: 1 1 auto;
+  }
+  .admin-table-wrap {
+    -webkit-overflow-scrolling: touch;
+  }
+  .guide-table th,
+  .guide-table td {
+    padding: 9px 10px;
+    font-size: 12.5px;
+  }
+  .modal-card,
+  .modal-dialog {
+    width: calc(100vw - 16px) !important;
+    max-width: calc(100vw - 16px) !important;
+    max-height: 92vh !important;
+    padding: 14px !important;
+    border-radius: 16px !important;
+  }
+  .modal-meta-bar {
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12px;
+  }
+  .timer-card,
+  .audio-card {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 14px;
+  }
+  .timer-actions {
+    width: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .timer-actions .btn {
+    flex: 1 1 auto;
+  }
+  .floating-timer {
+    top: 8px;
+    right: 8px;
+    padding: 8px 12px;
+    max-width: calc(100vw - 16px);
+  }
+  .option-btn,
+  .part-item,
+  .answer-pill {
+    min-height: 42px;
+  }
+  .footer-inner {
+    flex-direction: column;
+    text-align: center;
+    gap: 6px;
+  }
+}
+
+@media (max-width: 520px) {
+  .book-grid,
+  .test-grid {
+    grid-template-columns: 1fr;
+  }
+  .onboarding-wrap {
+    padding: 16px 12px;
+  }
+  .onboarding-card {
+    padding: 20px 14px;
+    border-radius: 18px;
+  }
+  .splash-card {
+    padding: 26px 16px;
+  }
+  .splash-title {
+    font-size: 23px;
+  }
+  .chat-fab {
+    bottom: 14px;
+    right: 14px;
+    padding: 10px 14px;
+    font-size: 13px;
+  }
+  .chat-drawer {
+    left: 8px;
+    right: 8px;
+    bottom: 68px;
+    width: auto;
+    max-width: none;
+    height: min(74vh, 500px);
+    max-height: calc(100vh - 84px);
+    border-radius: 18px;
+  }
+  .chat-peer-btn {
+    padding: 10px;
+  }
+}
