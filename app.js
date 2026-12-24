@@ -3,6 +3,7 @@
   const STORAGE_KEY = "ket_listening_state_v2";
   const SESSION_KEY = "ket_listening_session_v1";
   const USER_PREFIX = "ket_listening_user_";
+  const FIREBASE_DB_URL = ""; // Dán URL Firebase Realtime Database vào đây (VD: https://ten-project-default-rtdb.asia-southeast1.firebasedatabase.app)
   const FIXED_USERS = ["pnl", "nthn", "dhn", "ntd", "phh", "vmp", "nbd", "btt", "vntd"];
   const ADMIN_USER = "admin";
   const ADMIN_PASS = "Admin@20267890";
@@ -53,6 +54,7 @@
   let lastValidAudioTime = 0;
   let pendingAvatarUrl = "";
   let adminSelectedUser = FIXED_USERS[0];
+  let firebaseSyncTimer = null;
 
   function testKey(bookId = state.bookId, testId = state.testId) {
     return `${bookId}_${testId}`;
@@ -136,7 +138,84 @@
     }
   }
 
-  function savePersisted() {
+  function getFirebaseBaseUrl() {
+    return String(FIREBASE_DB_URL || "").trim().replace(/\/+$/, "");
+  }
+
+  async function pullUserFromFirebase(username) {
+    const base = getFirebaseBaseUrl();
+    if (!base || !username || username === ADMIN_USER) return null;
+    try {
+      const res = await fetch(`${base}/ket_users/${encodeURIComponent(sanitizeUsername(username))}.json`, {
+        cache: "no-store"
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return data && typeof data === "object" ? data : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function pullAllUsersFromFirebase() {
+    const base = getFirebaseBaseUrl();
+    if (!base) return null;
+    try {
+      const res = await fetch(`${base}/ket_users.json`, { cache: "no-store" });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return data && typeof data === "object" ? data : {};
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function deleteUserFromFirebase(username) {
+    const base = getFirebaseBaseUrl();
+    if (!base || !username) return;
+    try {
+      await fetch(`${base}/ket_users/${encodeURIComponent(sanitizeUsername(username))}.json`, {
+        method: "DELETE"
+      });
+    } catch (e) { /* ignore */ }
+  }
+
+  function syncToFirebase(immediate = false) {
+    const base = getFirebaseBaseUrl();
+    const uname = sanitizeUsername(state.auth.username);
+    if (!base || !uname || uname === ADMIN_USER) return;
+
+    const pushNow = async () => {
+      try {
+        const el = document.getElementById("saveStatusText");
+        if (el) el.textContent = "Đang đồng bộ...";
+        const payload = buildPersistPayload();
+        const res = await fetch(`${base}/ket_users/${encodeURIComponent(uname)}.json`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+          keepalive: true
+        });
+        if (res.ok && el) {
+          el.textContent = "Đã đồng bộ mọi thiết bị";
+          setTimeout(() => { el.textContent = "Tự lưu & đồng bộ"; }, 1400);
+        }
+      } catch (e) {
+        const el = document.getElementById("saveStatusText");
+        if (el) el.textContent = "Đã lưu trên thiết bị";
+      }
+    };
+
+    if (immediate) {
+      clearTimeout(firebaseSyncTimer);
+      pushNow();
+    } else {
+      clearTimeout(firebaseSyncTimer);
+      firebaseSyncTimer = setTimeout(pushNow, 500);
+    }
+  }
+
+  function savePersisted(immediateSync = false) {
     try {
       state.updatedAt = Date.now();
       const payload = buildPersistPayload();
@@ -147,8 +226,11 @@
       const el = document.getElementById("saveStatusText");
       if (el) {
         el.textContent = "Đã lưu trên thiết bị";
-        setTimeout(() => { el.textContent = "Tự lưu trên thiết bị"; }, 1200);
+        setTimeout(() => {
+          el.textContent = getFirebaseBaseUrl() ? "Tự lưu & đồng bộ" : "Tự lưu trên thiết bị";
+        }, 1200);
       }
+      syncToFirebase(immediateSync);
     } catch (e) {
       // ignore quota errors
     }
@@ -1675,15 +1757,23 @@
     };
   }
 
-  function renderAdminView() {
+  async function renderAdminView() {
     if (state.auth.username !== ADMIN_USER) return;
 
+    const fbConfigured = Boolean(getFirebaseBaseUrl());
+    const cloudAll = fbConfigured ? await pullAllUsersFromFirebase() : null;
+
     const studentRows = FIXED_USERS.map(uname => {
-      let rec = null;
+      let localRec = null;
       try {
         const raw = localStorage.getItem(`${USER_PREFIX}${uname}`);
-        if (raw) rec = JSON.parse(raw);
+        if (raw) localRec = JSON.parse(raw);
       } catch (e) { /* ignore */ }
+      const cloudRec = cloudAll && cloudAll[uname] ? cloudAll[uname] : null;
+      let rec = localRec;
+      if (cloudRec && (!localRec || (cloudRec.updatedAt || 0) >= (localRec.updatedAt || 0))) {
+        rec = cloudRec;
+      }
       return { username: uname, rec, stats: computeRecordStats(rec) };
     });
 
@@ -1728,7 +1818,9 @@
           <div>
             <h2 class="section-heading" style="margin:0 0 4px;">Bảng điều khiển Quản trị (Admin)</h2>
             <p style="margin:0;font-size:13px;color:var(--on-surface-muted);">
-              Theo dõi trạng thái hoạt động, tiến trình làm bài và điểm chi tiết của 9 tài khoản trên trình duyệt này.
+              ${fbConfigured
+                ? "Đang đồng bộ trực tiếp từ Firebase Realtime Database cho toàn bộ 9 tài khoản."
+                : "Chưa cấu hình FIREBASE_DB_URL trong app.js — hiện đang hiển thị dữ liệu cục bộ trên trình duyệt này."}
             </p>
           </div>
           <button class="btn btn-outline btn-sm" id="btnAdminRefresh" type="button">↻ Làm mới dữ liệu</button>
@@ -1807,8 +1899,9 @@
     });
     const resetUserBtn = document.getElementById("btnAdminResetUser");
     if (resetUserBtn) {
-      resetUserBtn.addEventListener("click", () => {
+      resetUserBtn.addEventListener("click", async () => {
         localStorage.removeItem(`${USER_PREFIX}${selected.username}`);
+        await deleteUserFromFirebase(selected.username);
         renderAdminView();
       });
     }
@@ -2163,7 +2256,7 @@
     document.getElementById("authForm").addEventListener("submit", handleAuthSubmit);
   }
 
-  function handleAuthSubmit(e) {
+  async function handleAuthSubmit(e) {
     e.preventDefault();
     const rawUser = document.getElementById("authUsername").value;
     const username = sanitizeUsername(rawUser);
@@ -2180,14 +2273,27 @@
       return;
     }
 
+    const submitBtn = document.getElementById("btnAuthSubmit");
+    if (submitBtn && getFirebaseBaseUrl()) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = "Đang đồng bộ tiến trình...";
+    }
+
     const localKey = `${USER_PREFIX}${username}`;
-    const localRaw = localStorage.getItem(localKey);
-    if (localRaw) {
-      try {
-        applyLoadedPayload(JSON.parse(localRaw));
-      } catch (err) {
-        // ignore parse errors
-      }
+    let localSaved = null;
+    try {
+      const localRaw = localStorage.getItem(localKey);
+      if (localRaw) localSaved = JSON.parse(localRaw);
+    } catch (err) {
+      // ignore parse errors
+    }
+
+    const cloudSaved = await pullUserFromFirebase(username);
+    const candidates = [cloudSaved, localSaved].filter(c => c && typeof c === "object");
+    candidates.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
+    if (candidates.length > 0) {
+      applyLoadedPayload(candidates[0]);
       if (pendingAvatarUrl) {
         state.auth.avatarDataUrl = pendingAvatarUrl;
       }
@@ -2217,7 +2323,7 @@
       state.mode = "admin";
     }
 
-    savePersisted();
+    savePersisted(true);
     enterMainApp();
   }
 
@@ -2251,7 +2357,20 @@
     initGlobalEvents();
     renderSplashScreen();
 
-    await new Promise(resolve => setTimeout(resolve, 1100));
+    const delay = new Promise(resolve => setTimeout(resolve, 1100));
+    let fbPromise = Promise.resolve();
+    if (state.auth.username && state.auth.username !== ADMIN_USER && getFirebaseBaseUrl()) {
+      fbPromise = pullUserFromFirebase(state.auth.username)
+        .then(cloudSaved => {
+          if (cloudSaved && (cloudSaved.updatedAt || 0) > (state.updatedAt || 0)) {
+            applyLoadedPayload(cloudSaved);
+            localStorage.setItem(getActiveStorageKey(), JSON.stringify(buildPersistPayload()));
+          }
+        })
+        .catch(() => {});
+    }
+
+    await Promise.all([delay, fbPromise]);
 
     if (state.auth.username && ALL_VALID_USERS.includes(state.auth.username)) {
       if (state.auth.username === ADMIN_USER) state.mode = "admin";
