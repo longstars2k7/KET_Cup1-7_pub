@@ -1898,6 +1898,50 @@
     };
   }
 
+  async function adminToggleManualGrade(username, detail, qStr, nextVal) {
+    const base = getFirebaseBaseUrl();
+    const uname = sanitizeUsername(username);
+    const k = `${detail.bookId}_${detail.testId}`;
+    if (!detail.man || typeof detail.man !== "object") detail.man = {};
+    if (nextVal) {
+      detail.man[qStr] = true;
+    } else {
+      delete detail.man[qStr];
+    }
+
+    const book = DATA.books.find(b => b.id === detail.bookId);
+    const test = book && book.tests.find(t => t.id === detail.testId);
+    if (test) {
+      let correct = 0;
+      for (let q = 1; q <= 25; q++) {
+        const u = detail.ans[String(q)];
+        if (detail.man[String(q)] || isAnswerCorrect(q, u, test.keys[String(q)])) correct++;
+      }
+      detail.correct = correct;
+      detail.score5 = formatScore5(correct, 25);
+    }
+
+    if (base && uname && uname !== ADMIN_USER) {
+      try {
+        await Promise.all([
+          fetch(`${base}/ket_users/${encodeURIComponent(uname)}/manualCorrect/${encodeURIComponent(k)}.json`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ [qStr]: nextVal ? true : null })
+          }),
+          fetch(`${base}/ket_users/${encodeURIComponent(uname)}.json`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ updatedAt: Date.now() })
+          })
+        ]);
+      } catch (e) { /* ignore */ }
+    }
+
+    openAdminAnswersModal(username, detail);
+    renderAdminView(true);
+  }
+
   function openAdminAnswersModal(username, detail) {
     const book = DATA.books.find(b => b.id === detail.bookId);
     const test = book && book.tests.find(t => t.id === detail.testId);
@@ -1911,8 +1955,9 @@
       const qStr = String(q);
       const userVal = detail.ans[qStr] || "";
       const keyVal = test.keys[qStr] || "";
+      const autoOk = isAnswerCorrect(q, userVal, keyVal);
       const isMan = Boolean(detail.man[qStr]);
-      const ok = isMan || isAnswerCorrect(q, userVal, keyVal);
+      const ok = isMan || autoOk;
       const histArr = Array.isArray(detail.hist[qStr]) ? detail.hist[qStr] : [];
 
       const histHtml = histArr.length > 0
@@ -1924,15 +1969,27 @@
           }).join(" → ")}</div>`
         : `<span style="font-size:12px;color:var(--on-surface-muted);">Không có lịch sử đổi</span>`;
 
+      let actionBtnHtml = "";
+      if (!autoOk) {
+        if (isMan) {
+          actionBtnHtml = ` <button type="button" class="btn btn-outline btn-xs" data-admin-grade-q="${qStr}" data-next-val="0" style="margin-left:6px;padding:2px 8px;font-size:11px;">Hủy chấm</button>`;
+        } else {
+          actionBtnHtml = ` <button type="button" class="btn btn-primary btn-xs" data-admin-grade-q="${qStr}" data-next-val="1" style="margin-left:6px;padding:2px 8px;font-size:11px;">✓ Chấm đúng</button>`;
+        }
+      }
+
       return `
         <tr>
           <td><strong>Câu ${q}</strong></td>
           <td>${userVal ? `<strong>${escapeHtml(userVal)}</strong>` : "<span style='color:var(--on-surface-muted)'>—</span>"}</td>
           <td><strong>${escapeHtml(keyVal)}</strong></td>
           <td>
-            <span style="font-weight:700;color:${!userVal && !isMan ? "var(--on-surface-muted)" : (ok ? "#1e6b43" : "#B43C3C")}">
-              ${!userVal && !isMan ? "Chưa làm" : (ok ? (isMan ? "✓ Đúng (tự chấm)" : "✓ Đúng") : "✗ Sai")}
-            </span>
+            <div style="display:flex;align-items:center;flex-wrap:wrap;gap:4px;">
+              <span style="font-weight:700;color:${!userVal && !isMan ? "var(--on-surface-muted)" : (ok ? "#1e6b43" : "#B43C3C")}">
+                ${!userVal && !isMan ? "Chưa làm" : (ok ? (isMan ? "✓ Đúng (chấm tay)" : "✓ Đúng") : "✗ Sai")}
+              </span>
+              ${actionBtnHtml}
+            </div>
           </td>
           <td>${histHtml}</td>
         </tr>
@@ -1946,7 +2003,8 @@
     const startText = meta.startedAt ? formatDateTime(meta.startedAt) : "—";
     const deviceText = meta.device || "Chưa ghi nhận";
 
-    document.getElementById("adminAnswersBody").innerHTML = `
+    const bodyEl = document.getElementById("adminAnswersBody");
+    bodyEl.innerHTML = `
       <div class="modal-meta-bar">
         <div><strong>Ngày &amp; giờ làm:</strong> ${escapeHtml(timeText)} ${meta.submittedAt && meta.startedAt ? `<span style="color:var(--on-surface-muted);">(Bắt đầu: ${escapeHtml(startText)})</span>` : ""}</div>
         <div><strong>Thiết bị làm:</strong> ${escapeHtml(deviceText)}</div>
@@ -1966,6 +2024,13 @@
         </table>
       </div>
     `;
+    bodyEl.querySelectorAll("[data-admin-grade-q]").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        btn.textContent = "Đang lưu...";
+        await adminToggleManualGrade(username, detail, btn.dataset.adminGradeQ, btn.dataset.nextVal === "1");
+      });
+    });
     document.getElementById("adminAnswersModal").classList.add("open");
   }
 
