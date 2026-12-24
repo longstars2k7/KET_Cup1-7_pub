@@ -2004,6 +2004,12 @@
     const deviceText = meta.device || "Chưa ghi nhận";
 
     const bodyEl = document.getElementById("adminAnswersBody");
+    const modalEl = document.getElementById("adminAnswersModal");
+    const modalKey = `${username}:${detail.bookId}_${detail.testId}`;
+    const prevScroll = (modalEl.classList.contains("open") && bodyEl.dataset.modalKey === modalKey)
+      ? bodyEl.scrollTop
+      : 0;
+    bodyEl.dataset.modalKey = modalKey;
     bodyEl.innerHTML = `
       <div class="modal-meta-bar">
         <div><strong>Ngày &amp; giờ làm:</strong> ${escapeHtml(timeText)} ${meta.submittedAt && meta.startedAt ? `<span style="color:var(--on-surface-muted);">(Bắt đầu: ${escapeHtml(startText)})</span>` : ""}</div>
@@ -2031,7 +2037,8 @@
         await adminToggleManualGrade(username, detail, btn.dataset.adminGradeQ, btn.dataset.nextVal === "1");
       });
     });
-    document.getElementById("adminAnswersModal").classList.add("open");
+    modalEl.classList.add("open");
+    if (prevScroll > 0) bodyEl.scrollTop = prevScroll;
   }
 
   function stopAdminAutoRefresh() {
@@ -2918,8 +2925,26 @@
       const nextReason = isUserBlockedByAdmin(state.auth.username);
       if (nextReason && nextReason !== prevReason) {
         renderLockedScreen(nextReason);
+        return;
       } else if (!nextReason && prevReason) {
         enterMainApp();
+        return;
+      }
+
+      // Sync Admin manual grades if cloud record is newer
+      if (getFirebaseBaseUrl() && !(state.timerRunning && !isTestSubmitted())) {
+        try {
+          const cloudSaved = await pullUserFromFirebase(state.auth.username);
+          if (cloudSaved && (cloudSaved.updatedAt || 0) > (state.updatedAt || 0)) {
+            const nextManual = cloudSaved.manualCorrect || {};
+            if (JSON.stringify(nextManual) !== JSON.stringify(state.manualCorrect || {})) {
+              state.manualCorrect = nextManual;
+              state.updatedAt = cloudSaved.updatedAt;
+              localStorage.setItem(getActiveStorageKey(), JSON.stringify(buildPersistPayload()));
+              renderAll();
+            }
+          }
+        } catch (e) { /* ignore */ }
       }
     }, 5000);
   }
@@ -3147,15 +3172,25 @@
     return total;
   }
 
+  function patchPresenceLastSeen() {
+    const uname = sanitizeUsername(state.auth.username);
+    const base = getFirebaseBaseUrl();
+    if (!uname || uname === ADMIN_USER || !base) return;
+    state.lastSeen = Date.now();
+    fetch(`${base}/ket_users/${encodeURIComponent(uname)}.json`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lastSeen: state.lastSeen })
+    }).catch(() => {});
+  }
+
   function startPresenceHeartbeat() {
     if (presenceInterval) clearInterval(presenceInterval);
     if (!state.auth.username || state.auth.username === ADMIN_USER) return;
-    state.lastSeen = Date.now();
-    savePersisted(true);
+    patchPresenceLastSeen();
     presenceInterval = setInterval(() => {
       if (!state.auth.username || state.auth.username === ADMIN_USER) return;
-      state.lastSeen = Date.now();
-      savePersisted(true);
+      patchPresenceLastSeen();
     }, 15000);
   }
 
