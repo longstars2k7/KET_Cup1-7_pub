@@ -4,7 +4,7 @@
   const SESSION_KEY = "ket_listening_session_v1";
   const USER_PREFIX = "ket_listening_user_";
   const FIREBASE_DB_URL = "https://ketcup1-7-default-rtdb.asia-southeast1.firebasedatabase.app";
-  const FIXED_USERS = ["pnl", "nthn", "dhn", "ntd", "phh", "vmp", "nbd", "btt", "vntd", "demo"];
+  const FIXED_USERS = ["pnl", "nthp", "dhn", "ntd", "phh", "vmp", "nbd", "btt", "vntd", "demo"];
   const ADMIN_USER = "admin";
   const ADMIN_PASS = "Admin@20267890";
   const ALL_VALID_USERS = [...FIXED_USERS, ADMIN_USER];
