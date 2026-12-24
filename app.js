@@ -49,9 +49,12 @@
     submitted: {},    // { "ket1_t1": true }
     remainingTimes: {},// { "ket1_t1": 1120 }
     playedAudios: {}, // { "assets/audio/...": true }
+    testMeta: {},     // { "ket1_t1": { startedAt, submittedAt, device } }
     lastSeen: 0
   };
 
+  const SEC_KEY = "ket_listening_sec_v1";
+  const DEVTOOLS_PENALTIES = [5, 15, 30, 45, 60];
   let timerInterval = null;
   let currentAudioSrc = "";
   let lastValidAudioTime = 0;
@@ -61,8 +64,11 @@
   let configPollInterval = null;
   let presenceInterval = null;
   let chatPollInterval = null;
+  let banCountdownInterval = null;
   let chatOpen = false;
   let chatPeer = null; // username or null (peer list)
+  let lastRenderedThreadSig = "";
+  let lastChatAlertSig = "";
   let adminConfig = { siteLocked: false, lockedUsers: {} };
 
   function testKey(bookId = state.bookId, testId = state.testId) {
@@ -97,6 +103,7 @@
       submitted: state.submitted,
       remainingTimes: state.remainingTimes,
       playedAudios: state.playedAudios,
+      testMeta: state.testMeta,
       lastSeen: state.lastSeen || Date.now()
     };
   }
@@ -129,7 +136,37 @@
     state.submitted = saved.submitted || {};
     state.remainingTimes = saved.remainingTimes || {};
     state.playedAudios = saved.playedAudios || {};
+    state.testMeta = saved.testMeta || {};
     state.lastSeen = saved.lastSeen || 0;
+  }
+
+  function detectDeviceInfo() {
+    const ua = navigator.userAgent || "";
+    let os = "Thiết bị khác";
+    if (/Android/i.test(ua)) os = "Điện thoại Android";
+    else if (/iPhone/i.test(ua)) os = "iPhone (iOS)";
+    else if (/iPad/i.test(ua)) os = "iPad (iOS)";
+    else if (/Windows/i.test(ua)) os = "Máy tính Windows";
+    else if (/Macintosh|Mac OS/i.test(ua)) os = "Máy tính Mac";
+    else if (/Linux/i.test(ua)) os = "Máy tính Linux";
+
+    let browser = "Trình duyệt";
+    if (/Edg\//i.test(ua)) browser = "Edge";
+    else if (/Chrome\//i.test(ua) && !/Edg\//i.test(ua)) browser = "Chrome";
+    else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browser = "Safari";
+    else if (/Firefox\//i.test(ua)) browser = "Firefox";
+    return `${os} · ${browser}`;
+  }
+
+  function touchTestMeta(k, isSubmit = false) {
+    if (!state.testMeta) state.testMeta = {};
+    const existing = state.testMeta[k] || {};
+    const now = Date.now();
+    state.testMeta[k] = {
+      startedAt: existing.startedAt || now,
+      submittedAt: isSubmit ? now : (existing.submittedAt || 0),
+      device: detectDeviceInfo()
+    };
   }
 
   function getActiveStorageKey() {
@@ -556,6 +593,7 @@
     state.timerRunning = true;
     state.inProgress = true;
     state.mode = "practice";
+    touchTestMeta(testKey(), false);
     savePersisted(true);
     renderAll();
     startAudioFromStartButton();
@@ -889,6 +927,7 @@
     state.partId = `part${Math.ceil(Number(qNum) / 5)}`;
     state.inProgress = true;
     state.lastSeen = Date.now();
+    touchTestMeta(k, false);
     savePersisted(false);
     syncQuestionUI(qNum, val, sourceEl);
     refreshProgressIndicators();
@@ -1469,6 +1508,7 @@
     state.submitted[k] = true;
     state.remainingTimes[k] = state.timerSeconds;
     state.resultTableOpen = true;
+    touchTestMeta(k, true);
 
     const audioEl = document.getElementById("audioPlayer");
     if (audioEl) {
@@ -1490,6 +1530,7 @@
     delete state.manualCorrect[k];
     delete state.submitted[k];
     delete state.remainingTimes[k];
+    delete state.testMeta[k];
 
     if (test.audio.mode === "single") {
       delete state.playedAudios[test.audio.src];
@@ -1774,6 +1815,7 @@
     const subMap = record.submitted || {};
     const manMap = record.manualCorrect || {};
     const remMap = record.remainingTimes || {};
+    const metaMap = record.testMeta || {};
     let submittedCount = 0;
     let totalCorrectSub = 0;
     let totalAnswered = 0;
@@ -1813,6 +1855,7 @@
           correct,
           score5,
           usedText: usedSec !== null ? formatTime(usedSec) : "—",
+          meta: metaMap[k] || null,
           ans,
           man,
           hist
@@ -1896,7 +1939,18 @@
       `;
     }).join("");
 
+    const meta = detail.meta || {};
+    const timeText = meta.submittedAt
+      ? formatDateTime(meta.submittedAt)
+      : (meta.startedAt ? formatDateTime(meta.startedAt) : "Chưa ghi nhận");
+    const startText = meta.startedAt ? formatDateTime(meta.startedAt) : "—";
+    const deviceText = meta.device || "Chưa ghi nhận";
+
     document.getElementById("adminAnswersBody").innerHTML = `
+      <div class="modal-meta-bar">
+        <div><strong>Ngày &amp; giờ làm:</strong> ${escapeHtml(timeText)} ${meta.submittedAt && meta.startedAt ? `<span style="color:var(--on-surface-muted);">(Bắt đầu: ${escapeHtml(startText)})</span>` : ""}</div>
+        <div><strong>Thiết bị làm:</strong> ${escapeHtml(deviceText)}</div>
+      </div>
       <div class="admin-table-wrap">
         <table class="guide-table">
           <thead>
@@ -2298,7 +2352,10 @@
         if (state.timerRunning && !isTestSubmitted()) return;
         chatOpen = !chatOpen;
         document.getElementById("chatDrawer").classList.toggle("open", chatOpen);
-        if (chatOpen) renderChatDrawer();
+        if (chatOpen) {
+          lastRenderedThreadSig = "";
+          renderChatDrawer();
+        }
       });
     }
     if (btnCloseChat) {
@@ -2307,6 +2364,11 @@
         document.getElementById("chatDrawer").classList.remove("open");
       });
     }
+
+    initSecurityGuards();
+    window.addEventListener("pagehide", () => {
+      deleteMyChatRooms(true);
+    });
 
     // Rules modal
     const rulesModal = document.getElementById("rulesModal");
@@ -2513,8 +2575,159 @@
     `;
   }
 
+  // ---------- Security & Anti-DevTools Guards ----------
+  function getSecState() {
+    try {
+      const raw = localStorage.getItem(SEC_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") return parsed;
+      }
+    } catch {}
+    return { loginFailCount: 0, loginBanUntil: 0, devtoolsCount: 0, devtoolsBanUntil: 0 };
+  }
+
+  function saveSecState(sec) {
+    try {
+      localStorage.setItem(SEC_KEY, JSON.stringify(sec));
+    } catch {}
+  }
+
+  function formatBanCountdown(ms) {
+    const totalSec = Math.max(0, Math.ceil(ms / 1000));
+    const h = Math.floor(totalSec / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    const pad = (n) => String(n).padStart(2, "0");
+    return h > 0 ? `${pad(h)}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+  }
+
+  function renderDevToolsBanScreen() {
+    const sec = getSecState();
+    const remain = (sec.devtoolsBanUntil || 0) - Date.now();
+    if (remain <= 0) {
+      if (banCountdownInterval) {
+        clearInterval(banCountdownInterval);
+        banCountdownInterval = null;
+      }
+      bootApp();
+      return;
+    }
+
+    clearInterval(timerInterval);
+    state.timerRunning = false;
+    const audioEl = document.getElementById("audioPlayer");
+    if (audioEl) audioEl.pause();
+    setAppShellVisible(false);
+
+    document.getElementById("authGateRoot").innerHTML = `
+      <div class="textbook-screen">
+        ${textbookWavesSvg()}
+        <div class="onboarding-wrap">
+          <div class="ribbon-tag">VI PHẠM BẢO MẬT</div>
+          <div class="onboarding-card" style="text-align:center;">
+            <div style="width:64px;height:64px;border-radius:50%;background:#FEF2F2;color:#B43C3C;display:flex;align-items:center;justify-content:center;">
+              <svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L1 21h22L12 2zm1 14h-2v-2h2v2zm0-4h-2V8h2v4z"/></svg>
+            </div>
+            <h2 class="h-display" style="font-size:22px;color:#B43C3C;margin:0;">
+              Tạm khóa truy cập do mở DevTools
+            </h2>
+            <p style="margin:0;font-size:14px;color:var(--on-surface-muted);line-height:1.6;">
+              Hệ thống phát hiện hành vi mở công cụ kiểm tra trình duyệt (DevTools) lần thứ <strong>${sec.devtoolsCount || 1}</strong>.
+              Thời gian khóa tăng dần theo số lần vi phạm (5, 15, 30, 45, 60... phút).
+            </p>
+            <div style="font-size:28px;font-weight:800;color:#B43C3C;font-variant-numeric:tabular-nums;" id="devtoolsBanTimer">
+              ${formatBanCountdown(remain)}
+            </div>
+            <div style="font-size:12px;color:var(--on-surface-muted);">
+              Vui lòng đóng DevTools và chờ hết thời gian phạt để tiếp tục truy cập.
+            </div>
+          </div>
+          <div class="auth-footer">Phát triển bởi <strong>longpn</strong></div>
+        </div>
+      </div>
+    `;
+
+    if (banCountdownInterval) clearInterval(banCountdownInterval);
+    banCountdownInterval = setInterval(() => {
+      const s = getSecState();
+      const left = (s.devtoolsBanUntil || 0) - Date.now();
+      const el = document.getElementById("devtoolsBanTimer");
+      if (left <= 0) {
+        clearInterval(banCountdownInterval);
+        banCountdownInterval = null;
+        bootApp();
+      } else if (el) {
+        el.textContent = formatBanCountdown(left);
+      }
+    }, 1000);
+  }
+
+  function triggerDevToolsBan() {
+    const sec = getSecState();
+    const now = Date.now();
+    // Avoid double-triggering within the same active ban window unless ban expired
+    if (sec.devtoolsBanUntil && sec.devtoolsBanUntil > now) {
+      if (!document.getElementById("devtoolsBanTimer")) {
+        renderDevToolsBanScreen();
+      }
+      return;
+    }
+    const count = (sec.devtoolsCount || 0) + 1;
+    const penaltyMinutes = count <= DEVTOOLS_PENALTIES.length
+      ? DEVTOOLS_PENALTIES[count - 1]
+      : DEVTOOLS_PENALTIES[DEVTOOLS_PENALTIES.length - 1] + (count - DEVTOOLS_PENALTIES.length) * 15;
+    sec.devtoolsCount = count;
+    sec.devtoolsBanUntil = now + penaltyMinutes * 60 * 1000;
+    saveSecState(sec);
+    renderDevToolsBanScreen();
+  }
+
+  let securityGuardsInitialized = false;
+  function initSecurityGuards() {
+    if (securityGuardsInitialized) return;
+    securityGuardsInitialized = true;
+
+    document.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+    });
+
+    document.addEventListener("keydown", (e) => {
+      const key = (e.key || "").toLowerCase();
+      const isF12 = e.key === "F12" || e.keyCode === 123;
+      const isCtrlShiftDev = (e.ctrlKey || e.metaKey) && e.shiftKey && ["i", "j", "c", "k"].includes(key);
+      const isCmdOptDev = e.metaKey && e.altKey && ["i", "j", "c", "u"].includes(key);
+      const isViewSource = (e.ctrlKey || e.metaKey) && key === "u";
+      if (isF12 || isCtrlShiftDev || isCmdOptDev || isViewSource) {
+        e.preventDefault();
+        e.stopPropagation();
+        triggerDevToolsBan();
+      }
+    }, true);
+
+    // Detect docked DevTools opened via browser menu/button on desktop
+    const isTouchDevice = "ontouchstart" in window || navigator.maxTouchPoints > 0;
+    if (!isTouchDevice) {
+      setInterval(() => {
+        const widthDiff = window.outerWidth - window.innerWidth;
+        const heightDiff = window.outerHeight - window.innerHeight;
+        // Normal browser chrome is smaller; docked DevTools adds >= 180px
+        if (widthDiff > 190 || heightDiff > 190) {
+          triggerDevToolsBan();
+        }
+      }, 1500);
+    }
+  }
+
   function renderAuthScreen(errorMsg = "") {
     setAppShellVisible(false);
+    const sec = getSecState();
+    const loginRemain = (sec.loginBanUntil || 0) - Date.now();
+    const isLoginBanned = loginRemain > 0;
+    const displayError = isLoginBanned
+      ? `Bạn đã nhập sai mật khẩu ${sec.loginFailCount || 3} lần. Vui lòng thử lại sau ${formatBanCountdown(loginRemain)}.`
+      : errorMsg;
+
     document.getElementById("authGateRoot").innerHTML = `
       <div class="textbook-screen">
         ${textbookWavesSvg()}
@@ -2526,20 +2739,20 @@
           </p>
 
           <form class="onboarding-card" id="authForm" novalidate>
-            ${errorMsg ? `<div class="auth-error-box">${escapeHtml(errorMsg)}</div>` : ""}
+            ${displayError ? `<div class="auth-error-box" id="authErrorBox">${escapeHtml(displayError)}</div>` : ""}
 
             <div class="field-group">
               <label class="field-label" for="authUsername">Tên đăng nhập *</label>
-              <input id="authUsername" class="input-box" type="text" autocomplete="username" placeholder="Nhập tên tài khoản được cấp" />
+              <input id="authUsername" class="input-box" type="text" autocomplete="username" placeholder="Nhập tên tài khoản được cấp" ${isLoginBanned ? "disabled" : ""} />
             </div>
 
             <div class="field-group">
               <label class="field-label" for="authPassword">Mật khẩu *</label>
-              <input id="authPassword" class="input-box" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu" />
+              <input id="authPassword" class="input-box" type="password" autocomplete="current-password" placeholder="Nhập mật khẩu" ${isLoginBanned ? "disabled" : ""} />
             </div>
 
-            <button type="submit" id="btnAuthSubmit" class="btn btn-primary" style="width:100%;height:50px;font-size:15px;">
-              Đăng nhập &amp; Truy cập website →
+            <button type="submit" id="btnAuthSubmit" class="btn btn-primary" style="width:100%;height:50px;font-size:15px;" ${isLoginBanned ? "disabled" : ""}>
+              ${isLoginBanned ? `Đang tạm khóa (${formatBanCountdown(loginRemain)})` : "Đăng nhập &amp; Truy cập website →"}
             </button>
 
             <div class="local-privacy-note">
@@ -2549,9 +2762,31 @@
               <span>Chỉ hỗ trợ các tài khoản cố định đã được cấp. Tiến trình làm bài của bạn được tự động đồng bộ giữa các thiết bị.</span>
             </div>
           </form>
+          <div class="auth-footer">Phát triển bởi <strong>longpn</strong></div>
         </div>
       </div>
     `;
+
+    if (banCountdownInterval) {
+      clearInterval(banCountdownInterval);
+      banCountdownInterval = null;
+    }
+    if (isLoginBanned) {
+      banCountdownInterval = setInterval(() => {
+        const s = getSecState();
+        const left = (s.loginBanUntil || 0) - Date.now();
+        if (left <= 0) {
+          clearInterval(banCountdownInterval);
+          banCountdownInterval = null;
+          renderAuthScreen("");
+          return;
+        }
+        const errEl = document.getElementById("authErrorBox");
+        const btnEl = document.getElementById("btnAuthSubmit");
+        if (errEl) errEl.textContent = `Bạn đã nhập sai mật khẩu ${s.loginFailCount || 3} lần. Vui lòng thử lại sau ${formatBanCountdown(left)}.`;
+        if (btnEl) btnEl.textContent = `Đang tạm khóa (${formatBanCountdown(left)})`;
+      }, 1000);
+    }
 
     document.getElementById("authForm").addEventListener("submit", handleAuthSubmit);
   }
@@ -2626,6 +2861,12 @@
 
   async function handleAuthSubmit(e) {
     e.preventDefault();
+    const sec = getSecState();
+    if (sec.loginBanUntil && sec.loginBanUntil > Date.now()) {
+      renderAuthScreen();
+      return;
+    }
+
     const rawUser = document.getElementById("authUsername").value;
     const username = sanitizeUsername(rawUser);
     const password = document.getElementById("authPassword").value;
@@ -2637,8 +2878,24 @@
 
     const expectedPassword = username === ADMIN_USER ? ADMIN_PASS : `${username}@2026`;
     if (password !== expectedPassword) {
-      renderAuthScreen("Mật khẩu không chính xác. Vui lòng thử lại.");
+      sec.loginFailCount = (sec.loginFailCount || 0) + 1;
+      if (sec.loginFailCount >= 3) {
+        const penaltyMin = (sec.loginFailCount - 2) * 5;
+        sec.loginBanUntil = Date.now() + penaltyMin * 60 * 1000;
+        saveSecState(sec);
+        renderAuthScreen();
+      } else {
+        saveSecState(sec);
+        const remainTries = 3 - sec.loginFailCount;
+        renderAuthScreen(`Mật khẩu không chính xác. Còn ${remainTries} lần thử trước khi bị khóa 5 phút.`);
+      }
       return;
+    }
+
+    if (sec.loginFailCount || sec.loginBanUntil) {
+      sec.loginFailCount = 0;
+      sec.loginBanUntil = 0;
+      saveSecState(sec);
     }
 
     const submitBtn = document.getElementById("btnAuthSubmit");
@@ -2704,7 +2961,7 @@
     enterMainApp();
   }
 
-  function logoutUser() {
+  async function logoutUser() {
     clearInterval(timerInterval);
     stopAdminAutoRefresh();
     if (configPollInterval) {
@@ -2721,8 +2978,11 @@
     }
     chatOpen = false;
     chatPeer = null;
+    lastRenderedThreadSig = "";
     const chatDrawer = document.getElementById("chatDrawer");
     if (chatDrawer) chatDrawer.classList.remove("open");
+
+    await deleteMyChatRooms(false).catch(() => {});
 
     if (state.auth.username && state.auth.username !== ADMIN_USER) {
       state.lastSeen = 0;
@@ -2741,6 +3001,86 @@
   // =========================================================================
   // PRESENCE HEARTBEAT & DIRECT CHAT SYSTEM
   // =========================================================================
+  const chatSessionStartTs = Date.now();
+  const lastReadRoomTs = {};
+
+  function playNotificationSound() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+      [660, 880].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq, now + idx * 0.11);
+        gain.gain.setValueAtTime(0.001, now + idx * 0.11);
+        gain.gain.exponentialRampToValueAtTime(0.14, now + idx * 0.11 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.11 + 0.22);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + idx * 0.11);
+        osc.stop(now + idx * 0.11 + 0.24);
+      });
+      setTimeout(() => ctx.close().catch(() => {}), 700);
+    } catch {}
+  }
+
+  async function deleteMyChatRooms(useKeepalive) {
+    const me = state.auth.username;
+    const base = getFirebaseBaseUrl();
+    if (!me || !base) return;
+    const peers = ALL_VALID_USERS.filter(u => u !== me);
+    await Promise.all(peers.map(u => {
+      const rid = chatRoomId(me, u);
+      return fetch(`${base}/ket_users/_chat_v1/rooms/${encodeURIComponent(rid)}.json`, {
+        method: "DELETE",
+        keepalive: Boolean(useKeepalive)
+      }).catch(() => {});
+    }));
+  }
+
+  function computeChatAlerts(me, perms, rooms) {
+    let pendingIncoming = 0;
+    let unreadMsgs = 0;
+    let latestAlertTs = 0;
+
+    Object.values(perms).forEach(p => {
+      if (p && p.to === me && p.status === "pending") {
+        pendingIncoming++;
+        if ((p.ts || 0) > latestAlertTs) latestAlertTs = p.ts || 0;
+      }
+    });
+
+    ALL_VALID_USERS.filter(u => u !== me).forEach(u => {
+      const rid = chatRoomId(me, u);
+      const perm = perms[rid];
+      const allowed = me === ADMIN_USER || u === ADMIN_USER || (perm && perm.status === "accepted");
+      if (!allowed) return;
+      const msgs = rooms[rid] ? Object.values(rooms[rid]) : [];
+      const seenTs = lastReadRoomTs[rid] || chatSessionStartTs;
+      msgs.forEach(m => {
+        if (m && m.from !== me && (m.ts || 0) > seenTs) {
+          unreadMsgs++;
+          if ((m.ts || 0) > latestAlertTs) latestAlertTs = m.ts || 0;
+        }
+      });
+    });
+
+    const total = pendingIncoming + unreadMsgs;
+    const sig = `${total}|${latestAlertTs}`;
+    if (total > 0 && latestAlertTs > 0 && sig !== lastChatAlertSig) {
+      if (lastChatAlertSig !== "") {
+        playNotificationSound();
+      } else if (latestAlertTs > chatSessionStartTs) {
+        playNotificationSound();
+      }
+    }
+    lastChatAlertSig = sig;
+    return total;
+  }
+
   function startPresenceHeartbeat() {
     if (presenceInterval) clearInterval(presenceInterval);
     if (!state.auth.username || state.auth.username === ADMIN_USER) return;
@@ -2823,16 +3163,21 @@
   async function refreshChatBadgeOnly() {
     if (!state.auth.username || (state.timerRunning && !isTestSubmitted())) return;
     const me = state.auth.username;
-    const { perms } = await fetchChatData();
-    let pendingCount = 0;
-    Object.values(perms).forEach(p => {
-      if (p && p.to === me && p.status === "pending") pendingCount++;
-    });
+    const { perms, rooms } = await fetchChatData();
+    const totalAlerts = computeChatAlerts(me, perms, rooms);
     const badge = document.getElementById("chatFabBadge");
     if (badge) {
-      badge.style.display = pendingCount > 0 ? "inline-flex" : "none";
-      badge.textContent = String(pendingCount);
+      badge.style.display = totalAlerts > 0 ? "inline-flex" : "none";
+      badge.textContent = String(totalAlerts);
     }
+  }
+
+  function getPeerPresenceLabel(username, allUsers) {
+    if (username === ADMIN_USER) return "";
+    const rec = allUsers && allUsers[username];
+    if (!rec || !rec.lastSeen) return `<span class="status-badge idle">Chưa hoạt động</span>`;
+    if (Date.now() - rec.lastSeen <= 45000) return `<span class="status-badge online">Đang hoạt động</span>`;
+    return `<span class="status-badge idle">Không hoạt động</span>`;
   }
 
   async function renderChatDrawer() {
@@ -2840,22 +3185,29 @@
     const subEl = document.getElementById("chatDrawerSub");
     if (!body || !state.auth.username) return;
     const me = state.auth.username;
-    const { perms, rooms } = await fetchChatData();
+    const [{ perms, rooms }, allUsers] = await Promise.all([
+      fetchChatData(),
+      pullAllUsersFromFirebase().catch(() => ({}))
+    ]);
 
-    // Update badge
-    let pendingIncoming = 0;
-    Object.values(perms).forEach(p => {
-      if (p && p.to === me && p.status === "pending") pendingIncoming++;
-    });
+    if (chatPeer) {
+      const activeRid = chatRoomId(me, chatPeer);
+      lastReadRoomTs[activeRid] = Date.now();
+    }
+
+    const totalAlerts = computeChatAlerts(me, perms, rooms);
     const badge = document.getElementById("chatFabBadge");
     if (badge) {
-      badge.style.display = pendingIncoming > 0 ? "inline-flex" : "none";
-      badge.textContent = String(pendingIncoming);
+      badge.style.display = totalAlerts > 0 ? "inline-flex" : "none";
+      badge.textContent = String(totalAlerts);
     }
 
     if (!chatPeer) {
+      lastRenderedThreadSig = "";
       if (subEl) subEl.textContent = "Chọn Quản trị viên (longpn) hoặc tài khoản khác để nhắn riêng";
-      const peers = ALL_VALID_USERS.filter(u => u !== me);
+      const peers = ALL_VALID_USERS
+        .filter(u => u !== me)
+        .sort((a, b) => (a === ADMIN_USER ? -1 : b === ADMIN_USER ? 1 : 0));
       body.innerHTML = `
         <div class="chat-peer-list">
           ${peers.map(u => {
@@ -2863,6 +3215,7 @@
             const rid = chatRoomId(me, u);
             const perm = perms[rid];
             const roomMsgs = rooms[rid] ? Object.values(rooms[rid]) : [];
+            roomMsgs.sort((a, b) => (a.ts || 0) - (b.ts || 0));
             const lastMsg = roomMsgs.length > 0 ? roomMsgs[roomMsgs.length - 1] : null;
 
             let badgeHtml = `<span class="status-badge idle">Cần đồng ý</span>`;
@@ -2878,12 +3231,16 @@
               badgeHtml = `<span class="status-badge locked">Đã từ chối</span>`;
             }
 
+            const presenceHtml = getPeerPresenceLabel(u, allUsers);
             const label = isAdm ? "Quản trị viên (longpn)" : u;
             const preview = lastMsg ? `${lastMsg.from === me ? "Bạn: " : ""}${lastMsg.text}` : "Chưa có tin nhắn";
             return `
               <button type="button" class="chat-peer-btn" data-chat-peer="${escapeHtml(u)}">
                 <div style="min-width:0;flex:1;">
-                  <div style="font-weight:700;font-size:13.5px;color:var(--primary);">${escapeHtml(label)}</div>
+                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <span style="font-weight:700;font-size:13.5px;color:var(--primary);">${escapeHtml(label)}</span>
+                    ${presenceHtml}
+                  </div>
                   <div style="font-size:11.5px;color:var(--on-surface-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(preview)}</div>
                 </div>
                 ${badgeHtml}
@@ -2895,6 +3252,7 @@
       body.querySelectorAll("[data-chat-peer]").forEach(btn => {
         btn.addEventListener("click", () => {
           chatPeer = btn.dataset.chatPeer;
+          lastRenderedThreadSig = "";
           renderChatDrawer();
         });
       });
@@ -2909,6 +3267,7 @@
     const isAllowed = me === ADMIN_USER || chatPeer === ADMIN_USER || (perm && perm.status === "accepted");
 
     if (!isAllowed) {
+      lastRenderedThreadSig = "";
       let gateHtml = "";
       if (perm && perm.status === "pending" && perm.to === me) {
         gateHtml = `
@@ -2946,6 +3305,7 @@
 
       document.getElementById("btnChatBack").addEventListener("click", () => {
         chatPeer = null;
+        lastRenderedThreadSig = "";
         renderChatDrawer();
       });
       const invBtn = document.getElementById("btnChatInvite");
@@ -2974,6 +3334,27 @@
 
     const rawMsgs = rooms[rid] ? Object.values(rooms[rid]) : [];
     rawMsgs.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    lastReadRoomTs[rid] = Date.now();
+    const msgsHtml = rawMsgs.length === 0
+      ? `<div style="text-align:center;color:var(--on-surface-muted);font-size:12.5px;margin-top:20px;">Hãy gửi tin nhắn đầu tiên...</div>`
+      : rawMsgs.map(m => `
+        <div class="chat-msg ${m.from === me ? "mine" : "theirs"}">
+          <div>${escapeHtml(m.text)}</div>
+          <span class="chat-msg-time">${escapeHtml(m.from === me ? "Bạn" : m.from)} · ${formatChatTime(m.ts)}</span>
+        </div>
+      `).join("");
+
+    const threadSig = `${rid}|${rawMsgs.length}|${rawMsgs.length ? rawMsgs[rawMsgs.length - 1].ts : 0}`;
+    const existingForm = document.getElementById("chatSendForm");
+    const existingList = document.getElementById("chatMessagesList");
+    if (existingForm && existingList && existingForm.dataset.activePeer === chatPeer) {
+      if (threadSig !== lastRenderedThreadSig) {
+        existingList.innerHTML = msgsHtml;
+        existingList.scrollTop = existingList.scrollHeight;
+        lastRenderedThreadSig = threadSig;
+      }
+      return;
+    }
 
     body.innerHTML = `
       <div class="chat-thread-head">
@@ -2982,26 +3363,21 @@
         <span class="status-badge done">Đã kết nối</span>
       </div>
       <div class="chat-messages" id="chatMessagesList">
-        ${rawMsgs.length === 0
-          ? `<div style="text-align:center;color:var(--on-surface-muted);font-size:12.5px;margin-top:20px;">Hãy gửi tin nhắn đầu tiên...</div>`
-          : rawMsgs.map(m => `
-            <div class="chat-msg ${m.from === me ? "mine" : "theirs"}">
-              <div>${escapeHtml(m.text)}</div>
-              <span class="chat-msg-time">${escapeHtml(m.from === me ? "Bạn" : m.from)} · ${formatChatTime(m.ts)}</span>
-            </div>
-          `).join("")}
+        ${msgsHtml}
       </div>
-      <form class="chat-input-row" id="chatSendForm">
+      <form class="chat-input-row" id="chatSendForm" data-active-peer="${escapeHtml(chatPeer)}">
         <input id="chatMsgInput" type="text" placeholder="Nhập tin nhắn..." autocomplete="off" />
         <button type="submit" class="btn btn-primary btn-xs">Gửi</button>
       </form>
     `;
+    lastRenderedThreadSig = threadSig;
 
     const msgList = document.getElementById("chatMessagesList");
     if (msgList) msgList.scrollTop = msgList.scrollHeight;
 
     document.getElementById("btnChatBack").addEventListener("click", () => {
       chatPeer = null;
+      lastRenderedThreadSig = "";
       renderChatDrawer();
     });
 
@@ -3054,6 +3430,13 @@
     loadPersisted();
     applyTheme();
     initGlobalEvents();
+
+    const sec = getSecState();
+    if (sec.devtoolsBanUntil && sec.devtoolsBanUntil > Date.now()) {
+      renderDevToolsBanScreen();
+      return;
+    }
+
     renderSplashScreen();
 
     const delay = new Promise(resolve => setTimeout(resolve, 1100));
