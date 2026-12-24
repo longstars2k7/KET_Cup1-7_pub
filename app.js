@@ -1,6 +1,9 @@
 (function () {
   const DATA = window.KET_LISTENING_DATA;
   const STORAGE_KEY = "ket_listening_state_v2";
+  const SESSION_KEY = "ket_listening_session_v1";
+  const USER_PREFIX = "ket_listening_user_";
+  const PHP_SYNC_API_URL = "https://atusss.id.vn/triet2/api.php";
   const DEFAULT_TIMER_SEC = 1800; // 30 minutes
   const FIVE_MIN_SEC = 300;
 
@@ -21,10 +24,19 @@
     theme: "light",   // light | dark
     railCollapsed: false,
     partId: "part1",
+    lastQuestion: null,
+    inProgress: false,
+    updatedAt: 0,
     timerSeconds: DEFAULT_TIMER_SEC,
     timerRunning: false,
     timerFinished: false,
     resultTableOpen: true,
+    auth: {
+      username: "",
+      fullName: "",
+      avatarDataUrl: "",
+      passwordHash: ""
+    },
     answers: {},      // { "ket1_t1": { "1": "B", ... } }
     flagged: {},      // { "ket1_t1": { "1": true, ... } }
     manualCorrect: {},// { "ket1_t1": { "16": true, ... } }
@@ -36,50 +48,170 @@
   let timerInterval = null;
   let currentAudioSrc = "";
   let lastValidAudioTime = 0;
+  let cloudSyncTimer = null;
+  let authTab = "login"; // login | register
+  let pendingAvatarUrl = "";
 
   function testKey(bookId = state.bookId, testId = state.testId) {
     return `${bookId}_${testId}`;
   }
 
+  function sanitizeUsername(raw) {
+    return String(raw || "").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "");
+  }
+
+  function cloudSyncCode(username) {
+    return `ket_${sanitizeUsername(username)}`;
+  }
+
+  async function hashPassword(username, password) {
+    const input = `${sanitizeUsername(username)}:${String(password || "")}`;
+    if (window.crypto && window.crypto.subtle && typeof TextEncoder !== "undefined") {
+      const buf = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+    }
+    let h = 2166136261;
+    for (let i = 0; i < input.length; i++) {
+      h ^= input.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return `fnv_${(h >>> 0).toString(16)}`;
+  }
+
+  function buildPersistPayload() {
+    return {
+      bookId: state.bookId,
+      testId: state.testId,
+      partId: state.partId,
+      lastQuestion: state.lastQuestion,
+      inProgress: state.inProgress,
+      timerSeconds: state.timerSeconds,
+      theme: state.theme,
+      railCollapsed: state.railCollapsed,
+      updatedAt: state.updatedAt,
+      auth: {
+        username: state.auth.username,
+        fullName: state.auth.fullName,
+        avatarDataUrl: state.auth.avatarDataUrl,
+        passwordHash: state.auth.passwordHash
+      },
+      answers: state.answers,
+      flagged: state.flagged,
+      manualCorrect: state.manualCorrect,
+      submitted: state.submitted,
+      remainingTimes: state.remainingTimes,
+      playedAudios: state.playedAudios
+    };
+  }
+
+  function applyLoadedPayload(saved) {
+    if (!saved || typeof saved !== "object") return;
+    if (saved.bookId && DATA.books.some(b => b.id === saved.bookId)) state.bookId = saved.bookId;
+    if (saved.testId) state.testId = saved.testId;
+    if (saved.partId) state.partId = saved.partId;
+    if (saved.lastQuestion) state.lastQuestion = saved.lastQuestion;
+    if (typeof saved.inProgress === "boolean") state.inProgress = saved.inProgress;
+    if (typeof saved.timerSeconds === "number" && saved.timerSeconds >= 0 && saved.timerSeconds <= DEFAULT_TIMER_SEC) {
+      state.timerSeconds = saved.timerSeconds;
+    }
+    if (saved.theme === "dark" || saved.theme === "light") state.theme = saved.theme;
+    if (typeof saved.railCollapsed === "boolean") state.railCollapsed = saved.railCollapsed;
+    if (typeof saved.updatedAt === "number") state.updatedAt = saved.updatedAt;
+    if (saved.auth && saved.auth.username) {
+      state.auth = {
+        username: saved.auth.username,
+        fullName: saved.auth.fullName || saved.auth.username,
+        avatarDataUrl: saved.auth.avatarDataUrl || "",
+        passwordHash: saved.auth.passwordHash || ""
+      };
+    }
+    state.answers = saved.answers || {};
+    state.flagged = saved.flagged || {};
+    state.manualCorrect = saved.manualCorrect || {};
+    state.submitted = saved.submitted || {};
+    state.remainingTimes = saved.remainingTimes || {};
+    state.playedAudios = saved.playedAudios || {};
+  }
+
+  function getActiveStorageKey() {
+    return state.auth.username ? `${USER_PREFIX}${sanitizeUsername(state.auth.username)}` : STORAGE_KEY;
+  }
+
   function loadPersisted() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const sessionUser = sanitizeUsername(localStorage.getItem(SESSION_KEY) || "");
+      const key = sessionUser ? `${USER_PREFIX}${sessionUser}` : STORAGE_KEY;
+      const raw = localStorage.getItem(key);
       if (!raw) return;
       const saved = JSON.parse(raw);
-      if (saved.bookId && DATA.books.some(b => b.id === saved.bookId)) state.bookId = saved.bookId;
-      if (saved.testId) state.testId = saved.testId;
-      if (saved.theme === "dark" || saved.theme === "light") state.theme = saved.theme;
-      if (typeof saved.railCollapsed === "boolean") state.railCollapsed = saved.railCollapsed;
-      if (saved.answers) state.answers = saved.answers;
-      if (saved.flagged) state.flagged = saved.flagged;
-      if (saved.manualCorrect) state.manualCorrect = saved.manualCorrect;
-      if (saved.submitted) state.submitted = saved.submitted;
-      if (saved.remainingTimes) state.remainingTimes = saved.remainingTimes;
-      if (saved.playedAudios) state.playedAudios = saved.playedAudios;
+      applyLoadedPayload(saved);
     } catch (e) {
       // ignore storage errors
     }
   }
 
-  function savePersisted() {
+  async function syncToCloud(immediate = false) {
+    if (!state.auth.username) return;
+    const doPush = async () => {
+      try {
+        const el = document.getElementById("saveStatusText");
+        if (el) el.textContent = "Đang đồng bộ...";
+        const payload = buildPersistPayload();
+        const res = await fetch(`${PHP_SYNC_API_URL}?action=save`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            sync_code: cloudSyncCode(state.auth.username),
+            full_name: state.auth.fullName || state.auth.username,
+            payload
+          }),
+          keepalive: true
+        });
+        if (res.ok && el) {
+          el.textContent = "Đã đồng bộ mọi thiết bị";
+          setTimeout(() => { el.textContent = "Tự lưu & đồng bộ"; }, 1500);
+        }
+      } catch (e) {
+        const el = document.getElementById("saveStatusText");
+        if (el) el.textContent = "Đã lưu trên thiết bị";
+      }
+    };
+
+    if (immediate) {
+      clearTimeout(cloudSyncTimer);
+      await doPush();
+    } else {
+      clearTimeout(cloudSyncTimer);
+      cloudSyncTimer = setTimeout(doPush, 550);
+    }
+  }
+
+  async function pullFromCloud(username) {
+    const code = cloudSyncCode(username);
+    const res = await fetch(`${PHP_SYNC_API_URL}?action=load&sync_code=${encodeURIComponent(code)}`, {
+      cache: "no-store"
+    });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error("Không thể kết nối máy chủ đồng bộ.");
+    const data = await res.json();
+    if (!data || !data.ok || !data.payload) return null;
+    return data.payload;
+  }
+
+  function savePersisted(immediateSync = false) {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({
-        bookId: state.bookId,
-        testId: state.testId,
-        theme: state.theme,
-        railCollapsed: state.railCollapsed,
-        answers: state.answers,
-        flagged: state.flagged,
-        manualCorrect: state.manualCorrect,
-        submitted: state.submitted,
-        remainingTimes: state.remainingTimes,
-        playedAudios: state.playedAudios
-      }));
+      state.updatedAt = Date.now();
+      const payload = buildPersistPayload();
+      localStorage.setItem(getActiveStorageKey(), JSON.stringify(payload));
+      if (state.auth.username) {
+        localStorage.setItem(SESSION_KEY, sanitizeUsername(state.auth.username));
+      }
       const el = document.getElementById("saveStatusText");
       if (el) {
         el.textContent = "Đã lưu trên thiết bị";
-        setTimeout(() => { el.textContent = "Tự lưu trên thiết bị"; }, 1200);
+        setTimeout(() => { el.textContent = state.auth.username ? "Tự lưu & đồng bộ" : "Tự lưu trên thiết bị"; }, 1200);
       }
+      syncToCloud(immediateSync);
     } catch (e) {
       // ignore quota errors
     }
@@ -310,7 +442,8 @@
   }
 
   function isExamStarted() {
-    return state.timerRunning || state.timerFinished || isTestSubmitted() || state.timerSeconds < DEFAULT_TIMER_SEC;
+    const hasAnswers = Object.keys(getTestAnswers()).length > 0;
+    return state.timerRunning || state.timerFinished || isTestSubmitted() || state.timerSeconds < DEFAULT_TIMER_SEC || state.inProgress || hasAnswers;
   }
 
   function enterFullscreen() {
@@ -335,18 +468,23 @@
     enterFullscreen();
     state.railCollapsed = true;
     state.timerRunning = true;
+    state.inProgress = true;
     state.mode = "practice";
-    savePersisted();
+    savePersisted(true);
     renderAll();
     startAudioFromStartButton();
     timerInterval = setInterval(() => {
       if (state.timerSeconds > 0) {
         state.timerSeconds--;
         updateTimerUI();
+        if (state.timerSeconds % 10 === 0) {
+          savePersisted(false);
+        }
       } else {
         clearInterval(timerInterval);
         state.timerRunning = false;
         state.timerFinished = true;
+        savePersisted(true);
         updateTimerUI();
         updateAudioControlsUI();
       }
@@ -642,7 +780,10 @@
   function setAnswer(qNum, val, sourceEl) {
     const ans = getTestAnswers();
     ans[String(qNum)] = val;
-    savePersisted();
+    state.lastQuestion = Number(qNum);
+    state.partId = `part${Math.ceil(Number(qNum) / 5)}`;
+    state.inProgress = true;
+    savePersisted(false);
     syncQuestionUI(qNum, val, sourceEl);
     refreshProgressIndicators();
   }
@@ -1217,6 +1358,7 @@
   function submitCurrentTest() {
     clearInterval(timerInterval);
     state.timerRunning = false;
+    state.inProgress = false;
     const k = testKey();
     state.submitted[k] = true;
     state.remainingTimes[k] = state.timerSeconds;
@@ -1228,7 +1370,7 @@
       audioEl.currentTime = 0;
     }
 
-    savePersisted();
+    savePersisted(true);
     renderAll();
     window.scrollTo({ top: 380, behavior: "smooth" });
   }
@@ -1254,8 +1396,10 @@
     lastValidAudioTime = 0;
 
     state.mode = "practice";
+    state.inProgress = false;
+    state.lastQuestion = null;
     resetTimer();
-    savePersisted();
+    savePersisted(true);
     renderAll();
   }
 
@@ -1668,9 +1812,339 @@
         document.getElementById("zoomModal").classList.remove("open");
       }
     });
+
+    const btnLogout = document.getElementById("btnLogout");
+    if (btnLogout) {
+      btnLogout.addEventListener("click", logoutUser);
+    }
+
+    const avatarInput = document.getElementById("avatarFileInput");
+    if (avatarInput) {
+      avatarInput.addEventListener("change", (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            const size = 160;
+            const canvas = document.createElement("canvas");
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext("2d");
+            const minSide = Math.min(img.width, img.height);
+            const sx = (img.width - minSide) / 2;
+            const sy = (img.height - minSide) / 2;
+            ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+            pendingAvatarUrl = canvas.toDataURL("image/jpeg", 0.78);
+            const wrap = document.getElementById("authAvatarPreview");
+            if (wrap) wrap.innerHTML = renderAvatarHtml(pendingAvatarUrl, "KET", 88);
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+        avatarInput.value = "";
+      });
+    }
+
+    window.addEventListener("pagehide", () => {
+      if (state.auth.username) savePersisted(true);
+    });
   }
 
-  loadPersisted();
-  initGlobalEvents();
-  renderAll();
+  // =========================================================================
+  // SPLASH & LOGIN / REGISTER SCREEN (HÌNH 1 & HÌNH 2)
+  // =========================================================================
+  function textbookWavesSvg() {
+    return `
+      <svg class="textbook-waves-svg" viewBox="0 0 1200 900" preserveAspectRatio="none" aria-hidden="true">
+        <path d="M0,128 Q102,128 150,86 Q174,70 264,70 L1200,70 L1200,128 Z" fill="rgba(27,77,62,0.08)" />
+        <path d="M0,630 Q408,765 912,720 Q1080,702 1200,675 L1200,900 L0,900 Z" fill="rgba(169,199,185,0.34)" />
+        <path d="M0,702 Q528,828 1200,729 L1200,900 L0,900 Z" fill="rgba(169,199,185,0.46)" />
+        <path d="M144,900 Q744,774 1200,801 L1200,900 Z" fill="rgba(27,77,62,0.16)" />
+        <path d="M0,612 Q312,819 936,900" fill="none" stroke="rgba(255,255,255,0.65)" stroke-width="2" />
+      </svg>
+    `;
+  }
+
+  function renderAvatarHtml(avatarDataUrl, name, sizePx) {
+    if (avatarDataUrl) {
+      return `<div class="avatar-circle" style="width:${sizePx}px;height:${sizePx}px;"><img src="${escapeHtml(avatarDataUrl)}" alt="Avatar" /></div>`;
+    }
+    const initials = String(name || "K").trim().charAt(0).toUpperCase() || "K";
+    return `<div class="avatar-circle" style="width:${sizePx}px;height:${sizePx}px;font-size:${Math.round(sizePx * 0.42)}px;">${escapeHtml(initials)}</div>`;
+  }
+
+  function setAppShellVisible(visible) {
+    const shell = document.querySelector(".app-shell");
+    const sticky = document.getElementById("stickyTimerWrap");
+    const bottom = document.querySelector(".nav-bottom");
+    if (shell) shell.classList.toggle("is-hidden", !visible);
+    if (sticky) sticky.classList.toggle("is-hidden", !visible);
+    if (bottom) bottom.classList.toggle("is-hidden", !visible);
+  }
+
+  function updateUserChip() {
+    const chip = document.getElementById("userChip");
+    const avatarEl = document.getElementById("userChipAvatar");
+    const nameEl = document.getElementById("userChipName");
+    if (!chip) return;
+    if (!state.auth.username) {
+      chip.style.display = "none";
+      return;
+    }
+    chip.style.display = "inline-flex";
+    const displayName = state.auth.fullName || state.auth.username;
+    nameEl.textContent = displayName;
+    if (state.auth.avatarDataUrl) {
+      avatarEl.innerHTML = `<img src="${escapeHtml(state.auth.avatarDataUrl)}" alt="${escapeHtml(displayName)}" />`;
+    } else {
+      avatarEl.textContent = displayName.charAt(0).toUpperCase();
+    }
+  }
+
+  function renderSplashScreen() {
+    setAppShellVisible(false);
+    document.getElementById("authGateRoot").innerHTML = `
+      <div class="textbook-screen">
+        ${textbookWavesSvg()}
+        <div class="splash-content">
+          <div class="splash-ministry">CAMBRIDGE ENGLISH · KEY ENGLISH TEST</div>
+          <div class="splash-emblem">
+            <svg width="40" height="40" viewBox="0 0 24 24" fill="currentColor"><path d="M12 3a9 9 0 0 0-9 9v7c0 1.1.9 2 2 2h4v-8H5v-1a7 7 0 0 1 14 0v1h-4v8h4c1.1 0 2-.9 2-2v-7a9 9 0 0 0-9-9z"/></svg>
+          </div>
+          <div class="ribbon-tag">PAPER 2 · LISTENING</div>
+          <h1 class="splash-title">Cambridge KET · CUP 1–4</h1>
+          <p class="splash-sub">
+            Hệ thống ôn luyện 16 đề Listening nguyên bản · Tự động lưu và đồng bộ tiến trình làm bài giữa các thiết bị
+          </p>
+          <div class="splash-progress-track"><div class="splash-progress-fill"></div></div>
+          <div style="font-weight:700;font-size:13px;color:var(--primary);">Đang mở website...</div>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAuthScreen(errorMsg = "") {
+    setAppShellVisible(false);
+    const isReg = authTab === "register";
+    document.getElementById("authGateRoot").innerHTML = `
+      <div class="textbook-screen">
+        ${textbookWavesSvg()}
+        <div class="onboarding-wrap">
+          <div class="ribbon-tag">TÀI KHOẢN • ĐỒNG BỘ TIẾN TRÌNH</div>
+          <h1 class="h-display" style="font-size:28px;color:var(--title-red);text-align:center;margin:4px 0;">Cambridge KET · CUP 1–4</h1>
+          <p style="margin:0;color:var(--on-surface-muted);font-size:14px;text-align:center;">
+            Đăng nhập hoặc tự tạo tài khoản để lưu và tiếp tục bài làm trên mọi thiết bị
+          </p>
+
+          <form class="onboarding-card" id="authForm" novalidate>
+            <div class="auth-tabs">
+              <button type="button" class="auth-tab ${!isReg ? "active" : ""}" data-auth-tab="login">Đăng nhập</button>
+              <button type="button" class="auth-tab ${isReg ? "active" : ""}" data-auth-tab="register">Tạo tài khoản mới</button>
+            </div>
+
+            ${isReg ? `
+              <div class="avatar-picker-wrap" id="authAvatarBtn" title="Chạm vào hình tròn để chọn ảnh đại diện">
+                <div id="authAvatarPreview">${renderAvatarHtml(pendingAvatarUrl, "K", 88)}</div>
+                <div class="avatar-cam-badge">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M9 2 7.17 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2h-3.17L15 2H9zm3 15a5 5 0 1 1 0-10 5 5 0 0 1 0 10z"/></svg>
+                </div>
+              </div>
+              <div style="font-size:12px;color:var(--on-surface-muted);text-align:center;">
+                Chạm vào hình tròn để thêm ảnh đại diện (tùy chọn)
+              </div>
+            ` : ""}
+
+            ${errorMsg ? `<div class="auth-error-box">${escapeHtml(errorMsg)}</div>` : ""}
+
+            <div class="field-group">
+              <label class="field-label" for="authUsername">Tên đăng nhập *</label>
+              <input id="authUsername" class="input-box" type="text" autocomplete="username" placeholder="VD: longstars2k7 (chữ, số, _ hoặc -)" />
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="authPassword">Mật khẩu *</label>
+              <input id="authPassword" class="input-box" type="password" autocomplete="${isReg ? "new-password" : "current-password"}" placeholder="Nhập mật khẩu (tối thiểu 4 ký tự)" />
+            </div>
+
+            ${isReg ? `
+              <div class="field-group">
+                <label class="field-label" for="authFullName">Họ và tên hiển thị</label>
+                <input id="authFullName" class="input-box" type="text" placeholder="VD: Nguyễn Văn A" />
+              </div>
+            ` : ""}
+
+            <button type="submit" id="btnAuthSubmit" class="btn btn-primary" style="width:100%;height:50px;font-size:15px;">
+              ${isReg ? "Tạo tài khoản &amp; Truy cập website →" : "Đăng nhập &amp; Truy cập website →"}
+            </button>
+
+            <div class="local-privacy-note">
+              <span style="color:var(--primary);display:inline-flex;flex-shrink:0;margin-top:2px;">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zM9 6c0-1.66 1.34-3 3-3s3 1.34 3 3v2H9V6z"/></svg>
+              </span>
+              <span>Tiến trình làm bài (câu đang làm, đáp án, điểm số) được tự động lưu và đồng bộ theo tài khoản giữa điện thoại và máy tính.</span>
+            </div>
+          </form>
+        </div>
+      </div>
+    `;
+
+    document.querySelectorAll(".auth-tab[data-auth-tab]").forEach(tab => {
+      tab.addEventListener("click", () => {
+        authTab = tab.dataset.authTab;
+        renderAuthScreen("");
+      });
+    });
+
+    const avatarBtn = document.getElementById("authAvatarBtn");
+    if (avatarBtn) {
+      avatarBtn.addEventListener("click", () => {
+        const inp = document.getElementById("avatarFileInput");
+        if (inp) inp.click();
+      });
+    }
+
+    document.getElementById("authForm").addEventListener("submit", handleAuthSubmit);
+  }
+
+  async function handleAuthSubmit(e) {
+    e.preventDefault();
+    const rawUser = document.getElementById("authUsername").value;
+    const username = sanitizeUsername(rawUser);
+    const password = document.getElementById("authPassword").value;
+    const fullNameEl = document.getElementById("authFullName");
+    const fullName = fullNameEl ? fullNameEl.value.trim() : "";
+
+    if (username.length < 3 || username.length > 40) {
+      renderAuthScreen("Tên đăng nhập phải từ 3–40 ký tự (chỉ gồm chữ không dấu, số, _ hoặc -).");
+      return;
+    }
+    if (!password || password.length < 4) {
+      renderAuthScreen("Mật khẩu phải có ít nhất 4 ký tự.");
+      return;
+    }
+
+    const submitBtn = document.getElementById("btnAuthSubmit");
+    if (submitBtn) {
+      submitBtn.disabled = true;
+      submitBtn.textContent = authTab === "register" ? "Đang tạo tài khoản..." : "Đang đăng nhập & đồng bộ...";
+    }
+
+    try {
+      const pwHash = await hashPassword(username, password);
+      const localKey = `${USER_PREFIX}${username}`;
+      const localRaw = localStorage.getItem(localKey);
+      const localSaved = localRaw ? JSON.parse(localRaw) : null;
+
+      let cloudSaved = null;
+      try {
+        cloudSaved = await pullFromCloud(username);
+      } catch (err) {
+        // fallback to local if offline
+      }
+
+      if (authTab === "register") {
+        if (cloudSaved || (localSaved && localSaved.auth && localSaved.auth.passwordHash)) {
+          renderAuthScreen("Tên đăng nhập này đã tồn tại. Vui lòng chuyển sang tab Đăng nhập.");
+          return;
+        }
+        state.auth = {
+          username,
+          fullName: fullName || username,
+          avatarDataUrl: pendingAvatarUrl || "",
+          passwordHash: pwHash
+        };
+        state.bookId = "ket1";
+        state.testId = "t1";
+        state.partId = "part1";
+        state.lastQuestion = null;
+        state.inProgress = false;
+        state.answers = {};
+        state.flagged = {};
+        state.manualCorrect = {};
+        state.submitted = {};
+        state.remainingTimes = {};
+        state.playedAudios = {};
+        resetTimer();
+        savePersisted(true);
+      } else {
+        // Login: pick newest between cloudSaved and localSaved
+        const candidates = [cloudSaved, localSaved].filter(c => c && c.auth && c.auth.passwordHash);
+        if (candidates.length === 0) {
+          renderAuthScreen("Tài khoản chưa tồn tại. Vui lòng chọn 'Tạo tài khoản mới'.");
+          return;
+        }
+        candidates.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+        const newest = candidates[0];
+        if (newest.auth.passwordHash !== pwHash) {
+          renderAuthScreen("Mật khẩu không chính xác. Vui lòng thử lại.");
+          return;
+        }
+        applyLoadedPayload(newest);
+        localStorage.setItem(SESSION_KEY, username);
+        localStorage.setItem(localKey, JSON.stringify(buildPersistPayload()));
+      }
+
+      enterMainApp();
+    } catch (err) {
+      renderAuthScreen("Có lỗi xảy ra khi đăng nhập. Vui lòng thử lại.");
+    }
+  }
+
+  function logoutUser() {
+    clearInterval(timerInterval);
+    state.timerRunning = false;
+    const audioEl = document.getElementById("audioPlayer");
+    if (audioEl) audioEl.pause();
+    localStorage.removeItem(SESSION_KEY);
+    state.auth = { username: "", fullName: "", avatarDataUrl: "", passwordHash: "" };
+    pendingAvatarUrl = "";
+    authTab = "login";
+    renderAuthScreen("");
+  }
+
+  function enterMainApp() {
+    document.getElementById("authGateRoot").innerHTML = "";
+    setAppShellVisible(true);
+    updateUserChip();
+    renderAll();
+    if (state.lastQuestion && isExamStarted() && !isTestSubmitted()) {
+      setTimeout(() => {
+        const el = document.getElementById(`question-${state.lastQuestion}`);
+        if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 180);
+    }
+  }
+
+  async function bootApp() {
+    loadPersisted();
+    applyTheme();
+    initGlobalEvents();
+    renderSplashScreen();
+
+    const delay = new Promise(resolve => setTimeout(resolve, 1100));
+    let cloudSyncPromise = Promise.resolve();
+
+    if (state.auth.username) {
+      cloudSyncPromise = pullFromCloud(state.auth.username)
+        .then(cloudSaved => {
+          if (cloudSaved && (cloudSaved.updatedAt || 0) > (state.updatedAt || 0)) {
+            applyLoadedPayload(cloudSaved);
+            localStorage.setItem(getActiveStorageKey(), JSON.stringify(buildPersistPayload()));
+          }
+        })
+        .catch(() => {});
+    }
+
+    await Promise.all([delay, cloudSyncPromise]);
+
+    if (state.auth.username) {
+      enterMainApp();
+    } else {
+      renderAuthScreen("");
+    }
+  }
+
+  bootApp();
 })();
