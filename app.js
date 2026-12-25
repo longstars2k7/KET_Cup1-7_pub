@@ -49,6 +49,7 @@
     submitted: {},    // { "ket1_t1": true }
     remainingTimes: {},// { "ket1_t1": 1120 }
     playedAudios: {}, // { "assets/audio/...": true }
+    lockedTests: {},  // { "ket1_t1": true }
     testMeta: {},     // { "ket1_t1": { startedAt, submittedAt, device } }
     lastSeen: 0
   };
@@ -103,6 +104,7 @@
       submitted: state.submitted,
       remainingTimes: state.remainingTimes,
       playedAudios: state.playedAudios,
+      lockedTests: state.lockedTests,
       testMeta: state.testMeta,
       lastSeen: state.lastSeen || Date.now()
     };
@@ -136,8 +138,13 @@
     state.submitted = saved.submitted || {};
     state.remainingTimes = saved.remainingTimes || {};
     state.playedAudios = saved.playedAudios || {};
+    state.lockedTests = saved.lockedTests || {};
     state.testMeta = saved.testMeta || {};
     state.lastSeen = saved.lastSeen || 0;
+  }
+
+  function isTestLocked(bookId = state.bookId, testId = state.testId) {
+    return Boolean(state.lockedTests && state.lockedTests[testKey(bookId, testId)]);
   }
 
   function detectDeviceInfo() {
@@ -544,20 +551,39 @@
     }
 
     if (state.timerFinished || submitted) {
-      meta.textContent = submitted ? "Đã nộp bài & chấm điểm" : "Hết thời gian làm bài";
-      btnToggle.disabled = false;
-      btnToggle.textContent = submitted ? "Làm lại đề này" : "Đặt lại đồng hồ";
+      const locked = isTestLocked();
+      meta.textContent = submitted
+        ? (locked ? "Đã nộp bài & khóa làm lại (chỉ Admin mở khóa)" : "Đã nộp bài & chấm điểm")
+        : "Hết thời gian làm bài";
+      btnToggle.disabled = submitted && locked;
+      btnToggle.textContent = submitted ? (locked ? "🔒 Đã khóa làm lại" : "Làm lại đề này") : "Đặt lại đồng hồ";
       btnFinish.disabled = submitted;
       btnFinish.textContent = submitted ? "Đã gửi bài" : "Gửi toàn bộ bài";
+      const btnLock = document.getElementById("btnLockTest");
+      if (btnLock) {
+        if (submitted) {
+          btnLock.style.display = "inline-flex";
+          btnLock.disabled = locked;
+          btnLock.textContent = locked ? "🔒 Đã khóa bài" : "🔒 Khóa bài";
+          btnLock.classList.add("btn-lock-test");
+          btnLock.classList.toggle("is-locked", locked);
+        } else {
+          btnLock.style.display = "none";
+        }
+      }
     } else if (state.timerRunning) {
       meta.textContent = isRed ? "5 phút cuối! Hãy kiểm tra lại đáp án" : "Đang làm bài · Audio tự động phát (không thể tạm dừng)";
       btnToggle.disabled = true;
       btnToggle.textContent = "Đang làm bài";
       btnFinish.disabled = false;
       btnFinish.textContent = "Gửi toàn bộ bài";
+      const btnLock = document.getElementById("btnLockTest");
+      if (btnLock) btnLock.style.display = "none";
     } else {
       meta.textContent = "Chưa bắt đầu · 30 phút (bao gồm 8 phút chuyển đáp án)";
       btnToggle.disabled = false;
+      const btnLock = document.getElementById("btnLockTest");
+      if (btnLock) btnLock.style.display = "none";
       btnToggle.textContent = "Bắt đầu làm bài";
       btnFinish.disabled = true;
       btnFinish.textContent = "Gửi toàn bộ bài";
@@ -1500,6 +1526,139 @@
     });
   }
 
+  function lockCurrentTest() {
+    if (!isTestSubmitted()) return;
+    const k = testKey();
+    state.lockedTests[k] = true;
+    savePersisted(true);
+    renderTimer();
+  }
+
+  function playCelebrationSound(level) {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+      const notes = level === "all"
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.51]
+        : level === "cup"
+          ? [523.25, 659.25, 783.99, 1046.5]
+          : [523.25, 659.25, 783.99];
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(freq, now + idx * 0.11);
+        gain.gain.setValueAtTime(0.001, now + idx * 0.11);
+        gain.gain.exponentialRampToValueAtTime(0.16, now + idx * 0.11 + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.11 + 0.35);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + idx * 0.11);
+        osc.stop(now + idx * 0.11 + 0.38);
+      });
+      setTimeout(() => ctx.close().catch(() => {}), 1400);
+    } catch {}
+  }
+
+  function launchConfetti(level) {
+    const canvas = document.getElementById("confettiCanvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+    canvas.classList.add("active");
+
+    const colors = ["#1B4D3E", "#2D7A5E", "#C99B3B", "#EAB308", "#EF4444", "#3B82F6", "#10B981"];
+    const count = level === "all" ? 180 : level === "cup" ? 130 : 85;
+    const particles = Array.from({ length: count }, () => ({
+      x: Math.random() * canvas.width,
+      y: Math.random() * -canvas.height * 0.5 - 20,
+      w: 6 + Math.random() * 6,
+      h: 8 + Math.random() * 8,
+      vx: (Math.random() - 0.5) * 4,
+      vy: 2.5 + Math.random() * 4,
+      rot: Math.random() * Math.PI * 2,
+      vrot: (Math.random() - 0.5) * 0.2,
+      color: colors[Math.floor(Math.random() * colors.length)]
+    }));
+
+    const start = performance.now();
+    const duration = level === "all" ? 3800 : level === "cup" ? 3000 : 2300;
+    function frame(now) {
+      const elapsed = now - start;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      particles.forEach(p => {
+        p.x += p.vx;
+        p.y += p.vy;
+        p.rot += p.vrot;
+        p.vy += 0.04;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.globalAlpha = Math.max(0, 1 - elapsed / duration);
+        ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+        ctx.restore();
+      });
+      if (elapsed < duration) {
+        requestAnimationFrame(frame);
+      } else {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        canvas.classList.remove("active");
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+
+  function triggerCelebration(book, test, correct, score5) {
+    const totalTests = DATA.books.reduce((acc, b) => acc + b.tests.length, 0);
+    const totalSubmitted = DATA.books.reduce(
+      (acc, b) => acc + b.tests.filter(t => Boolean(state.submitted[testKey(b.id, t.id)])).length,
+      0
+    );
+    const cupSubmitted = book.tests.filter(t => Boolean(state.submitted[testKey(book.id, t.id)])).length;
+
+    let level = "test";
+    let icon = "🎉";
+    let tag = "HOÀN THÀNH BÀI THI";
+    let title = `Chúc mừng bạn đã hoàn thành ${test.title}!`;
+    let desc = `Bạn vừa hoàn thành xong ${book.title} · ${test.title}. Tiếp tục phát huy nhé!`;
+
+    if (totalSubmitted >= totalTests) {
+      level = "all";
+      icon = "👑";
+      tag = "CHINH PHỤC TOÀN BỘ 16 ĐỀ";
+      title = "Chúc mừng bạn đã hoàn thành Ôn luyện Listening Cup 1 – 4!";
+      desc = `Xuất sắc! Bạn đã hoàn thành toàn bộ ${totalTests}/${totalTests} đề thi Listening của cả 4 bộ Cambridge KET CUP 1–4.`;
+    } else if (cupSubmitted >= book.tests.length) {
+      level = "cup";
+      icon = "🏆";
+      tag = `HOÀN THÀNH ${book.title.toUpperCase()}`;
+      title = `Chúc mừng bạn đã hoàn thành 4 bài của ${book.title}!`;
+      desc = `Tuyệt vời! Bạn đã hoàn thành trọn vẹn cả ${book.tests.length}/${book.tests.length} bài thi trong ${book.title}.`;
+    }
+
+    const modal = document.getElementById("celebrationModal");
+    const card = document.getElementById("celebrationCard");
+    if (!modal || !card) return;
+    card.classList.remove("is-cup", "is-all");
+    if (level === "cup") card.classList.add("is-cup");
+    if (level === "all") card.classList.add("is-all");
+
+    document.getElementById("celebrationIcon").textContent = icon;
+    document.getElementById("celebrationTag").textContent = tag;
+    document.getElementById("celebrationTitle").textContent = title;
+    document.getElementById("celebrationDesc").textContent = desc;
+    document.getElementById("celebrationScorePill").textContent = `Kết quả: ${correct}/25 câu · ${score5}/5 điểm`;
+
+    modal.classList.add("open");
+    playCelebrationSound(level);
+    launchConfetti(level);
+  }
+
   function submitCurrentTest() {
     clearInterval(timerInterval);
     state.timerRunning = false;
@@ -1518,10 +1677,17 @@
 
     savePersisted(true);
     renderAll();
+
+    const book = getCurrentBook();
+    const test = getCurrentTest();
+    const stats = getTestStats(book.id, test.id);
+    const score5 = formatScore5(stats.correct, 25);
+    triggerCelebration(book, test, stats.correct, score5);
     window.scrollTo({ top: 380, behavior: "smooth" });
   }
 
   function resetCurrentTest() {
+    if (isTestLocked()) return;
     const k = testKey();
     const test = getCurrentTest();
     delete state.answers[k];
@@ -1816,6 +1982,7 @@
     const manMap = record.manualCorrect || {};
     const remMap = record.remainingTimes || {};
     const metaMap = record.testMeta || {};
+    const lockedTestsMap = record.lockedTests || {};
     let submittedCount = 0;
     let totalCorrectSub = 0;
     let totalAnswered = 0;
@@ -1851,6 +2018,7 @@
           shortLabel: `C${b.num}·T${t.id.replace("t", "")}`,
           testTitle: t.title,
           isSub,
+          isLocked: Boolean(lockedTestsMap[k]),
           answered,
           correct,
           score5,
@@ -1896,6 +2064,42 @@
       updatedAt: record.updatedAt || 0,
       testsDetail
     };
+  }
+
+  async function adminToggleTestLock(username, detail) {
+    const base = getFirebaseBaseUrl();
+    const uname = sanitizeUsername(username);
+    const k = `${detail.bookId}_${detail.testId}`;
+    const nextLocked = !detail.isLocked;
+    if (base && uname && uname !== ADMIN_USER) {
+      try {
+        await Promise.all([
+          fetch(`${base}/ket_users/${encodeURIComponent(uname)}/lockedTests/${encodeURIComponent(k)}.json`, {
+            method: nextLocked ? "PUT" : "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: nextLocked ? JSON.stringify(true) : undefined
+          }),
+          fetch(`${base}/ket_users/${encodeURIComponent(uname)}.json`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ updatedAt: Date.now() })
+          })
+        ]);
+      } catch (e) { /* ignore */ }
+    } else if (uname && uname !== ADMIN_USER) {
+      try {
+        const raw = localStorage.getItem(`${USER_PREFIX}${uname}`);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (!parsed.lockedTests) parsed.lockedTests = {};
+          if (nextLocked) parsed.lockedTests[k] = true;
+          else delete parsed.lockedTests[k];
+          parsed.updatedAt = Date.now();
+          localStorage.setItem(`${USER_PREFIX}${uname}`, JSON.stringify(parsed));
+        }
+      } catch (e) { /* ignore */ }
+    }
+    renderAdminView(true);
   }
 
   async function adminToggleManualGrade(username, detail, qStr, nextVal) {
@@ -2156,7 +2360,11 @@
         <td>${d.isSub ? `<strong style="color:var(--emerald-dark);">${d.score5}/5</strong>` : "—"}</td>
         <td class="mono">${escapeHtml(d.usedText)}</td>
         <td>
-          ${(d.isSub || d.answered > 0) ? `<button type="button" class="btn btn-outline btn-xs" data-admin-view-ans="${idx}">Xem đáp án</button>` : "—"}
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            ${(d.isSub || d.answered > 0) ? `<button type="button" class="btn btn-outline btn-xs" data-admin-view-ans="${idx}">Xem đáp án</button>` : ""}
+            ${d.isSub ? `<button type="button" class="btn ${d.isLocked ? "btn-primary" : "btn-outline"} btn-xs" data-admin-lock-test="${idx}">${d.isLocked ? "🔓 Mở khóa bài" : "🔒 Khóa bài"}</button>` : ""}
+            ${!d.isSub && d.answered === 0 ? "—" : ""}
+          </div>
         </td>
       </tr>
     `).join("");
@@ -2304,6 +2512,15 @@
         if (detail) openAdminAnswersModal(selected.username, detail);
       });
     });
+    document.querySelectorAll("[data-admin-lock-test]").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const detail = selected.stats.testsDetail[Number(btn.dataset.adminLockTest)];
+        if (!detail) return;
+        btn.disabled = true;
+        btn.textContent = "Đang lưu...";
+        await adminToggleTestLock(selected.username, detail);
+      });
+    });
     const resetUserBtn = document.getElementById("btnAdminResetUser");
     if (resetUserBtn) {
       resetUserBtn.addEventListener("click", async () => {
@@ -2403,7 +2620,42 @@
     if (btnResetTest) btnResetTest.addEventListener("click", resetCurrentTest);
 
     document.getElementById("btnTimerToggle").addEventListener("click", toggleTimer);
+    const btnLockTest = document.getElementById("btnLockTest");
+    if (btnLockTest) btnLockTest.addEventListener("click", lockCurrentTest);
     document.getElementById("btnFinishTest").addEventListener("click", submitCurrentTest);
+
+    // Notification Bell & Modal
+    const btnNotifBell = document.getElementById("btnNotifBell");
+    const notifModal = document.getElementById("notifModal");
+    const closeNotifModal = () => {
+      if (notifModal) notifModal.classList.remove("open");
+    };
+    if (btnNotifBell) {
+      btnNotifBell.addEventListener("click", () => {
+        if (notifModal) notifModal.classList.add("open");
+        renderNotifModal();
+      });
+    }
+    const btnCloseNotifModal = document.getElementById("btnCloseNotifModal");
+    if (btnCloseNotifModal) btnCloseNotifModal.addEventListener("click", closeNotifModal);
+    if (notifModal) {
+      notifModal.addEventListener("click", (e) => {
+        if (e.target.id === "notifModal") closeNotifModal();
+      });
+    }
+
+    // Celebration Modal
+    const celebrationModal = document.getElementById("celebrationModal");
+    const closeCelebration = () => {
+      if (celebrationModal) celebrationModal.classList.remove("open");
+    };
+    const btnCloseCelebration = document.getElementById("btnCloseCelebration");
+    if (btnCloseCelebration) btnCloseCelebration.addEventListener("click", closeCelebration);
+    if (celebrationModal) {
+      celebrationModal.addEventListener("click", (e) => {
+        if (e.target.id === "celebrationModal") closeCelebration();
+      });
+    }
 
     // Admin answers modal
     const adminAnswersModal = document.getElementById("adminAnswersModal");
@@ -2931,14 +3183,18 @@
         return;
       }
 
-      // Sync Admin manual grades if cloud record is newer
+      // Sync Admin manual grades & test locks if cloud record is newer
       if (getFirebaseBaseUrl() && !(state.timerRunning && !isTestSubmitted())) {
         try {
           const cloudSaved = await pullUserFromFirebase(state.auth.username);
           if (cloudSaved && (cloudSaved.updatedAt || 0) > (state.updatedAt || 0)) {
             const nextManual = cloudSaved.manualCorrect || {};
-            if (JSON.stringify(nextManual) !== JSON.stringify(state.manualCorrect || {})) {
+            const nextLocked = cloudSaved.lockedTests || {};
+            const manualChanged = JSON.stringify(nextManual) !== JSON.stringify(state.manualCorrect || {});
+            const lockChanged = JSON.stringify(nextLocked) !== JSON.stringify(state.lockedTests || {});
+            if (manualChanged || lockChanged) {
               state.manualCorrect = nextManual;
+              state.lockedTests = nextLocked;
               state.updatedAt = cloudSaved.updatedAt;
               localStorage.setItem(getActiveStorageKey(), JSON.stringify(buildPersistPayload()));
               renderAll();
@@ -3066,6 +3322,12 @@
       clearInterval(chatPollInterval);
       chatPollInterval = null;
     }
+    if (notifPollInterval) {
+      clearInterval(notifPollInterval);
+      notifPollInterval = null;
+    }
+    const bellBtn = document.getElementById("btnNotifBell");
+    if (bellBtn) bellBtn.style.display = "none";
     chatOpen = false;
     chatPeer = null;
     lastRenderedThreadSig = "";
@@ -3515,6 +3777,362 @@
     }, 3500);
   }
 
+  // =========================================================================
+  // NOTIFICATION BELL & ADMIN RICH ANNOUNCEMENTS
+  // =========================================================================
+  let notifPollInterval = null;
+  let announcementsCache = [];
+  let lastNotifAlertSig = "";
+  let pendingNotifAttachment = null;
+  const NOTIF_REACTIONS = ["👍", "❤️", "😂", "😮", "👏", "🎉"];
+
+  function sanitizeAnnouncementHtml(rawHtml) {
+    const tmp = document.createElement("div");
+    tmp.innerHTML = String(rawHtml || "");
+    const allowedTags = new Set(["B", "STRONG", "I", "EM", "U", "S", "STRIKE", "BR", "P", "DIV", "SPAN", "FONT", "UL", "OL", "LI"]);
+    function clean(node) {
+      const children = Array.from(node.childNodes);
+      for (const ch of children) {
+        if (ch.nodeType === 3) continue;
+        if (ch.nodeType !== 1) {
+          ch.remove();
+          continue;
+        }
+        if (!allowedTags.has(ch.tagName)) {
+          const text = document.createTextNode(ch.textContent || "");
+          ch.replaceWith(text);
+          continue;
+        }
+        // Keep only safe color/size/font-weight/font-style/text-decoration attributes
+        const colorAttr = ch.getAttribute("color");
+        const styleColor = ch.style && ch.style.color ? ch.style.color : "";
+        const styleBg = ch.style && ch.style.backgroundColor ? ch.style.backgroundColor : "";
+        const styleSize = ch.style && ch.style.fontSize ? ch.style.fontSize : "";
+        const sizeAttr = ch.tagName === "FONT" ? ch.getAttribute("size") : null;
+        Array.from(ch.attributes).forEach(a => ch.removeAttribute(a.name));
+        if (colorAttr) ch.style.color = colorAttr;
+        if (styleColor) ch.style.color = styleColor;
+        if (styleBg) ch.style.backgroundColor = styleBg;
+        if (styleSize) ch.style.fontSize = styleSize;
+        if (sizeAttr) ch.setAttribute("size", sizeAttr);
+        clean(ch);
+      }
+    }
+    clean(tmp);
+    return tmp.innerHTML;
+  }
+
+  async function fetchAnnouncements() {
+    const base = getFirebaseBaseUrl();
+    if (!base) return [];
+    try {
+      const res = await fetch(`${base}/ket_users/_announcements_v1.json`, { cache: "no-store" });
+      if (!res.ok) return [];
+      const data = await res.json();
+      if (!data || typeof data !== "object") return [];
+      return Object.entries(data)
+        .filter(([, v]) => v && typeof v === "object")
+        .map(([id, v]) => ({ id, ...v }))
+        .sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    } catch {
+      return [];
+    }
+  }
+
+  async function refreshAnnouncements(playSoundIfNew = false) {
+    if (!state.auth.username) return;
+    const me = state.auth.username;
+    announcementsCache = await fetchAnnouncements();
+    const unread = announcementsCache.filter(a => !(a.readBy && a.readBy[me]));
+    const badge = document.getElementById("notifBellBadge");
+    const bell = document.getElementById("btnNotifBell");
+    if (badge) {
+      badge.style.display = unread.length > 0 ? "inline-flex" : "none";
+      badge.textContent = String(unread.length);
+    }
+    if (bell) {
+      bell.classList.toggle("has-unread", unread.length > 0);
+    }
+
+    const latestUnreadTs = unread.length > 0 ? (unread[0].ts || 0) : 0;
+    const sig = `${unread.length}|${latestUnreadTs}`;
+    if (playSoundIfNew && unread.length > 0 && latestUnreadTs > 0 && sig !== lastNotifAlertSig) {
+      if (lastNotifAlertSig !== "" || latestUnreadTs > chatSessionStartTs) {
+        playNotificationSound();
+      }
+    }
+    lastNotifAlertSig = sig;
+
+    const modal = document.getElementById("notifModal");
+    if (modal && modal.classList.contains("open")) {
+      const editor = document.getElementById("notifEditor");
+      const editorFocused = editor && document.activeElement === editor;
+      if (!editorFocused) {
+        renderNotifListOnly();
+      }
+    }
+  }
+
+  function renderNotifListOnly() {
+    const listWrap = document.getElementById("notifListWrap");
+    if (!listWrap) return;
+    const me = state.auth.username;
+    const isAdmin = me === ADMIN_USER;
+
+    if (announcementsCache.length === 0) {
+      listWrap.innerHTML = `<div style="text-align:center;padding:24px;color:var(--on-surface-muted);font-size:13.5px;">Chưa có thông báo nào từ Quản trị viên.</div>`;
+      return;
+    }
+
+    listWrap.innerHTML = announcementsCache.map(a => {
+      const isRead = Boolean(a.readBy && a.readBy[me]);
+      const reactions = a.reactions && typeof a.reactions === "object" ? a.reactions : {};
+      const whoList = [];
+      const reactButtons = NOTIF_REACTIONS.map(emoji => {
+        const usersMap = reactions[emoji] && typeof reactions[emoji] === "object" ? reactions[emoji] : {};
+        const users = Object.keys(usersMap).filter(u => usersMap[u]);
+        const active = Boolean(usersMap[me]);
+        if (users.length > 0) {
+          whoList.push(`${emoji} ${users.join(", ")}`);
+        }
+        return `<button type="button" class="notif-react-btn ${active ? "active" : ""}" data-notif-react="${escapeHtml(a.id)}" data-emoji="${escapeHtml(emoji)}">${emoji} <span>${users.length || ""}</span></button>`;
+      }).join("");
+
+      let attachHtml = "";
+      if (a.attachment && a.attachment.dataUrl) {
+        const att = a.attachment;
+        if (String(att.type || "").startsWith("image/")) {
+          attachHtml = `
+            <div class="notif-attachment-box">
+              <img src="${att.dataUrl}" alt="${escapeHtml(att.name || "Ảnh đính kèm")}" />
+              <a href="${att.dataUrl}" download="${escapeHtml(att.name || "image")}" class="btn btn-outline btn-xs">⬇ Tải ảnh (${escapeHtml(att.name || "image")})</a>
+            </div>
+          `;
+        } else {
+          attachHtml = `
+            <div class="notif-attachment-box" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
+              <span>📎 <strong>${escapeHtml(att.name || "Tệp đính kèm")}</strong></span>
+              <div style="display:flex;gap:6px;">
+                <a href="${att.dataUrl}" target="_blank" rel="noopener" class="btn btn-outline btn-xs">Xem tệp</a>
+                <a href="${att.dataUrl}" download="${escapeHtml(att.name || "file")}" class="btn btn-primary btn-xs">⬇ Tải xuống</a>
+              </div>
+            </div>
+          `;
+        }
+      }
+
+      return `
+        <article class="notif-item ${isRead ? "" : "unread"}">
+          <div class="notif-item-head">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <span class="status-badge ${isRead ? "idle" : "done"}">${isRead ? "Đã đọc" : "Mới · Chưa đọc"}</span>
+              <strong style="font-size:13px;color:var(--primary);">Quản trị viên (${escapeHtml(a.author || "longpn")})</strong>
+              <span style="font-size:11.5px;color:var(--on-surface-muted);">${escapeHtml(formatDateTime(a.ts))}</span>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-outline btn-xs" data-notif-read="${escapeHtml(a.id)}">
+                ${isRead ? "Đánh dấu chưa đọc" : "✓ Đánh dấu đã đọc"}
+              </button>
+              ${isAdmin ? `<button type="button" class="btn btn-outline btn-xs" data-notif-del="${escapeHtml(a.id)}" style="color:#B43C3C;border-color:#B43C3C;">Xóa</button>` : ""}
+            </div>
+          </div>
+          <div class="notif-item-content">${sanitizeAnnouncementHtml(a.html)}</div>
+          ${attachHtml}
+          <div class="notif-reactions">
+            ${reactButtons}
+            ${whoList.length > 0 ? `<div class="notif-react-who">Người đã thả cảm xúc: <strong>${escapeHtml(whoList.join(" · "))}</strong></div>` : ""}
+          </div>
+        </article>
+      `;
+    }).join("");
+
+    listWrap.querySelectorAll("[data-notif-read]").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.notifRead;
+        const ann = announcementsCache.find(x => x.id === id);
+        if (!ann) return;
+        const nextRead = !(ann.readBy && ann.readBy[me]);
+        const base = getFirebaseBaseUrl();
+        if (base) {
+          await fetch(`${base}/ket_users/_announcements_v1/${encodeURIComponent(id)}/readBy/${encodeURIComponent(me)}.json`, {
+            method: nextRead ? "PUT" : "DELETE",
+            headers: { "Content-Type": "application/json" },
+            body: nextRead ? JSON.stringify(true) : undefined
+          }).catch(() => {});
+        }
+        await refreshAnnouncements(false);
+        renderNotifListOnly();
+      });
+    });
+
+    listWrap.querySelectorAll("[data-notif-react]").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.notifReact;
+        const emoji = btn.dataset.emoji;
+        const ann = announcementsCache.find(x => x.id === id);
+        if (!ann) return;
+        const cur = Boolean(ann.reactions && ann.reactions[emoji] && ann.reactions[emoji][me]);
+        const base = getFirebaseBaseUrl();
+        if (base) {
+          await fetch(`${base}/ket_users/_announcements_v1/${encodeURIComponent(id)}/reactions/${encodeURIComponent(emoji)}/${encodeURIComponent(me)}.json`, {
+            method: cur ? "DELETE" : "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: cur ? undefined : JSON.stringify(true)
+          }).catch(() => {});
+        }
+        await refreshAnnouncements(false);
+        renderNotifListOnly();
+      });
+    });
+
+    listWrap.querySelectorAll("[data-notif-del]").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const id = btn.dataset.notifDel;
+        const base = getFirebaseBaseUrl();
+        if (base) {
+          await fetch(`${base}/ket_users/_announcements_v1/${encodeURIComponent(id)}.json`, {
+            method: "DELETE"
+          }).catch(() => {});
+        }
+        await refreshAnnouncements(false);
+        renderNotifListOnly();
+      });
+    });
+  }
+
+  async function renderNotifModal() {
+    const body = document.getElementById("notifModalBody");
+    if (!body) return;
+    const isAdmin = state.auth.username === ADMIN_USER;
+    pendingNotifAttachment = null;
+
+    const composerHtml = isAdmin ? `
+      <div class="notif-composer">
+        <div style="font-weight:700;font-size:13.5px;color:var(--primary);margin-bottom:8px;">Soạn thông báo mới gửi tất cả tài khoản</div>
+        <div class="notif-toolbar">
+          <button type="button" class="notif-tool-btn" data-cmd="bold" title="In đậm"><b>B</b></button>
+          <button type="button" class="notif-tool-btn" data-cmd="italic" title="In nghiêng"><i>I</i></button>
+          <button type="button" class="notif-tool-btn" data-cmd="underline" title="Gạch chân"><u>U</u></button>
+          <button type="button" class="notif-tool-btn" data-cmd="strikeThrough" title="Gạch ngang"><s>S</s></button>
+          <select id="notifFontSize" class="notif-tool-btn" title="Cỡ chữ">
+            <option value="3">Cỡ bình thường</option>
+            <option value="4">Cỡ vừa</option>
+            <option value="5">Cỡ lớn</option>
+          </select>
+          <input type="color" id="notifForeColor" class="notif-color-input" value="#1B4D3E" title="Màu chữ" />
+          <button type="button" class="notif-tool-btn" data-cmd="removeFormat" title="Xóa định dạng">Bỏ định dạng</button>
+        </div>
+        <div id="notifEditor" class="notif-editor" contenteditable="true" data-placeholder="Nhập nội dung thông báo (có thể bôi đen để in đậm, nghiêng, đổi màu chữ)..."></div>
+        <div class="notif-composer-foot">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <label class="btn btn-outline btn-xs" style="cursor:pointer;">
+              📎 Đính kèm ảnh / PDF / tệp
+              <input type="file" id="notifFileInput" accept="image/*,.pdf,.doc,.docx,.txt,.xlsx,.zip" hidden />
+            </label>
+            <span id="notifAttachName" style="font-size:12px;color:var(--on-surface-muted);"></span>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="btnSendNotif">📢 Gửi thông báo</button>
+        </div>
+      </div>
+    ` : "";
+
+    body.innerHTML = `${composerHtml}<div id="notifListWrap" class="notif-list">Đang tải thông báo...</div>`;
+
+    if (isAdmin) {
+      const editor = document.getElementById("notifEditor");
+      body.querySelectorAll("[data-cmd]").forEach(btn => {
+        btn.addEventListener("click", () => {
+          editor.focus();
+          document.execCommand(btn.dataset.cmd, false, null);
+        });
+      });
+      const colorInp = document.getElementById("notifForeColor");
+      if (colorInp) {
+        colorInp.addEventListener("input", () => {
+          editor.focus();
+          document.execCommand("foreColor", false, colorInp.value);
+        });
+      }
+      const sizeSel = document.getElementById("notifFontSize");
+      if (sizeSel) {
+        sizeSel.addEventListener("change", () => {
+          editor.focus();
+          document.execCommand("fontSize", false, sizeSel.value);
+        });
+      }
+      const fileInp = document.getElementById("notifFileInput");
+      const attachLbl = document.getElementById("notifAttachName");
+      if (fileInp) {
+        fileInp.addEventListener("change", () => {
+          const f = fileInp.files && fileInp.files[0];
+          if (!f) return;
+          if (f.size > 2.5 * 1024 * 1024) {
+            attachLbl.textContent = "Tệp vượt quá 2.5MB, vui lòng chọn tệp nhỏ hơn.";
+            fileInp.value = "";
+            pendingNotifAttachment = null;
+            return;
+          }
+          const reader = new FileReader();
+          reader.onload = () => {
+            pendingNotifAttachment = {
+              name: f.name,
+              type: f.type || "application/octet-stream",
+              size: f.size,
+              dataUrl: String(reader.result || "")
+            };
+            attachLbl.innerHTML = `Đã chọn: <strong>${escapeHtml(f.name)}</strong>`;
+          };
+          reader.readAsDataURL(f);
+        });
+      }
+      const sendBtn = document.getElementById("btnSendNotif");
+      if (sendBtn) {
+        sendBtn.addEventListener("click", async () => {
+          const cleanHtml = sanitizeAnnouncementHtml(editor.innerHTML).trim();
+          if (!cleanHtml && !pendingNotifAttachment) return;
+          sendBtn.disabled = true;
+          sendBtn.textContent = "Đang gửi...";
+          const base = getFirebaseBaseUrl();
+          const payload = {
+            html: cleanHtml || "<em>(Tệp đính kèm)</em>",
+            attachment: pendingNotifAttachment,
+            ts: Date.now(),
+            author: ADMIN_USER,
+            readBy: { [ADMIN_USER]: true },
+            reactions: {}
+          };
+          if (base) {
+            await fetch(`${base}/ket_users/_announcements_v1.json`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(payload)
+            }).catch(() => {});
+          }
+          editor.innerHTML = "";
+          pendingNotifAttachment = null;
+          if (attachLbl) attachLbl.textContent = "";
+          if (fileInp) fileInp.value = "";
+          sendBtn.disabled = false;
+          sendBtn.textContent = "📢 Gửi thông báo";
+          await refreshAnnouncements(false);
+          renderNotifListOnly();
+        });
+      }
+    }
+
+    await refreshAnnouncements(false);
+    renderNotifListOnly();
+  }
+
+  function startNotifPolling() {
+    if (notifPollInterval) clearInterval(notifPollInterval);
+    refreshAnnouncements(false);
+    notifPollInterval = setInterval(() => {
+      if (!state.auth.username) return;
+      refreshAnnouncements(true);
+    }, 5000);
+  }
+
   function enterMainApp() {
     const blocked = isUserBlockedByAdmin(state.auth.username);
     if (blocked) {
@@ -3525,6 +4143,8 @@
     document.getElementById("authGateRoot").innerHTML = "";
     setAppShellVisible(true);
     updateUserChip();
+    const bellBtn = document.getElementById("btnNotifBell");
+    if (bellBtn) bellBtn.style.display = "inline-flex";
     renderAll();
     if (state.auth.username !== ADMIN_USER) {
       startStudentConfigPolling();
@@ -3532,6 +4152,7 @@
     }
     startChatPolling();
     refreshChatBadgeOnly();
+    startNotifPolling();
     if (state.lastQuestion && isExamStarted() && !isTestSubmitted()) {
       setTimeout(() => {
         const el = document.getElementById(`question-${state.lastQuestion}`);
